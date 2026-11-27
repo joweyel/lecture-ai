@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
+from langsmith import traceable
 from sqlalchemy import ColumnElement, Row, Select, Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -351,6 +352,7 @@ async def dense_search(
     return retrieved_chunks
 
 
+@traceable(run_type="retriever")
 async def search(
     session: AsyncSession,
     user_id: UUID,

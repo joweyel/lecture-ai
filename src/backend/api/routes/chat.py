@@ -1,6 +1,7 @@
 from typing import Any
 
 from fastapi import APIRouter
+from langsmith import traceable
 
 from api.dependencies import CurrentUserId
 from config import settings
@@ -13,6 +14,7 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 @router.post("")
+@traceable
 async def ask(
     session: SessionDep,
     user_id: CurrentUserId,

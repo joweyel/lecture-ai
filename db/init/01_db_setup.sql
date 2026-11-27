@@ -116,6 +116,34 @@ CREATE TABLE "chunks" (
   )
 );
 
+-- One row per answer produced by POST /chat. Written, not read back: the model
+-- never sees it. It exists so every run records what produced it, which is what
+-- turns the prompt and model comparison into a query instead of a spreadsheet.
+-- The retrieved chunks are referenced by id, never copied, since the text is
+-- already in "chunks".
+CREATE TABLE "chat_answers" (
+  "id" UUID PRIMARY KEY DEFAULT (gen_random_uuid()),
+  "user_id" UUID NOT NULL,
+  "conversation_id" UUID,                      -- unused for now, groups turns later
+  "question" TEXT NOT NULL,
+  "answer" TEXT NOT NULL,
+  "citations" JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{chunk_id, page}]
+  "retrieved_chunk_ids" UUID[] NOT NULL DEFAULT '{}',
+  "retrieval_mode" TEXT NOT NULL,              -- none | dense | hybrid | agentic
+  "model" TEXT NOT NULL,
+  "prompt_variant" TEXT NOT NULL,
+  "prompt_tokens" INTEGER,
+  "completion_tokens" INTEGER,
+  "latency_ms" INTEGER,
+  "created_at" timestamptz NOT NULL DEFAULT (now()),
+  CONSTRAINT "chat_answers_tokens_nonnegative" CHECK (
+    ("prompt_tokens" IS NULL OR "prompt_tokens" >= 0)
+    AND ("completion_tokens" IS NULL OR "completion_tokens" >= 0)
+  )
+);
+
+CREATE INDEX "chat_answers_user_created_idx" ON "chat_answers" ("user_id", "created_at" DESC);
+
 CREATE UNIQUE INDEX "documents_user_content_hash_idx" ON "documents" ("user_id", "content_hash");
 
 CREATE INDEX "documents_source_type_idx" ON "documents" ("source_type");
@@ -170,6 +198,9 @@ ADD FOREIGN KEY ("edition_id") REFERENCES "lecture_editions" ("id") ON DELETE CA
 
 ALTER TABLE "lecture_documents"
 ADD FOREIGN KEY ("document_id") REFERENCES "documents" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
+
+ALTER TABLE "chat_answers"
+ADD FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "chunks"
 ADD FOREIGN KEY ("document_id") REFERENCES "documents" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;

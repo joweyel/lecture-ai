@@ -27,5 +27,8 @@ class Settings(BaseSettings):
     EMBEDDING_DIMENSIONS: int = 1024
     EMBEDDING_BATCH_SIZE: int = 256
 
+    CHAT_MODEL: str = "gpt-4o-mini"
+    CHAT_TEMPERATURE: float = 0.0
+
 
 settings = Settings()

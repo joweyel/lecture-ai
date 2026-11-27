@@ -6,7 +6,15 @@ from fastapi import FastAPI
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
-from api.routes import courses, documents, editions, language, universities
+from api.routes import (
+    chat,
+    courses,
+    documents,
+    editions,
+    language,
+    search,
+    universities,
+)
 from api.routes.documents import RUNNING_STATES
 from config import settings
 from db.session import SessionLocal
@@ -53,6 +61,8 @@ app.include_router(documents.router)
 app.include_router(universities.router)
 app.include_router(editions.router)
 app.include_router(language.router)
+app.include_router(search.router)
+app.include_router(chat.router)
 
 
 @app.get("/")

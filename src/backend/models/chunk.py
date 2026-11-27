@@ -22,6 +22,7 @@ from models.base import Base
 from models.enums import Lang, enum_values
 
 type MetaDataDict = dict[str, Any]
+type Embedding = list[float]
 
 
 class Chunks(Base):
@@ -57,7 +58,7 @@ class Chunks(Base):
     )
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding: Mapped[list[float] | None] = mapped_column(VECTOR(1024))
+    embedding: Mapped[Embedding | None] = mapped_column(VECTOR(1024))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

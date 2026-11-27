@@ -1,0 +1,464 @@
+import argparse
+import asyncio
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from uuid import UUID
+
+from sqlalchemy import ColumnElement, Row, Select, Text, cast, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from config import settings
+from db.session import SessionLocal
+from ingestion.ingest import embed
+from ingestion.language import detect_language
+from models.chunk import Chunks, Embedding
+from models.document import Documents
+from models.enums import Lang, SourceType
+from models.lectures import LectureDocuments, LectureEditions
+
+logger = logging.getLogger(__name__)
+
+type ChunkSelect = Select[UUID, UUID, str, int, str, dict]
+type ChunkRow = Row[UUID, UUID, str, int, str, dict]
+# the same row with the ranking expression appended by a search
+type RankedChunkRow = Row[UUID, UUID, str, int, str, dict, float]
+
+# Map language codes to PostgreSQL text search configurations
+TS_CONFIG: dict[Lang, str] = {Lang.DE: "german", Lang.EN: "english"}
+
+
+class RetrievalMode(StrEnum):
+    NONE = "none"
+    DENSE = "dense"
+    HYBRID = "hybrid"
+    AGENTIC = "agentic"
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievedChunk:
+    """One chunk returned by a search.
+
+    `score` and the ranks describe this query, not the chunk, so they live
+    here rather than on `Chunks`.
+
+    Attributes
+    ----------
+    chunk_id : UUID
+        `chunks.id`. What a citation points at.
+    document_id : UUID
+        `chunks.document_id`.
+    document_title : str
+        `documents.title`, from the join.
+    chunk_index : int
+        Position in the document. Used to pull neighbouring chunks.
+    pages : list[int]
+        From `chunks.meta_data["pages"]`. A list because a chunk can span
+        pages. Empty when the key is missing.
+    content : str
+        The chunk text, contextualized at ingestion.
+    score : float
+        Cosine similarity, `1 - distance`, from dense search. A raw
+        `ts_rank_cd` value from keyword search. Comparable within one search.
+    vector_rank : int | None
+        1-based position in the dense ranking, None if that ranker missed it.
+    text_rank : int | None
+        1-based position in the keyword ranking, None if that ranker missed it.
+        Both are kept so a fused result can still be explained once the order
+        has changed.
+    """
+
+    chunk_id: UUID
+    document_id: UUID
+    document_title: str
+    chunk_index: int
+    pages: list[int]
+    content: str
+    score: float
+    vector_rank: int | None = None
+    text_rank: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SearchConfig:
+    """How one search runs.
+
+    Attributes
+    ----------
+    top_k : int
+        How many chunks the caller gets back.
+    candidates : int
+        How many rows each ranker fetches before `top_k` is applied. Smaller
+        than `top_k` would cap the result without saying so.
+    mode : RetrievalMode
+        Which strategy answers.
+    """
+
+    top_k: int = 10
+    candidates: int = 20
+    mode: RetrievalMode = RetrievalMode.DENSE
+
+
+def _cosine_distance(query_vector: Embedding) -> ColumnElement[float]:
+    """The ranking expression: 0.0 identical, 2.0 opposite."""
+    return Chunks.embedding.cosine_distance(query_vector)
+
+
+def _or_tsquery(query: str) -> ColumnElement[str]:
+    """Parse a question into a tsquery whose terms are ORed.
+
+    `plainto_tsquery` stems and drops stop words but ANDs every term, which is
+    too strict for a question: one unusual word and nothing matches. Parsing
+    once, swapping `&` for `|`, then re-parsing with the `simple` config gives
+    OR semantics without stemming the lexemes twice. `ts_rank_cd` still rewards
+    chunks matching more of the terms.
+
+    The first parse uses the configuration matching the query's language,
+    because `chunks.tsv` was generated per chunk with the German or English
+    configuration. A German question parsed as English yields lexemes that
+    cannot match German ones. The original is English only.
+
+    Adapted from `_or_tsquery` in hareshnarola101/rag-document-qa (MIT),
+    https://github.com/hareshnarola101/rag-document-qa/blob/0dcc7be/app/retrieval/hybrid.py#L18
+
+    Parameters
+    ----------
+    query : str
+        The question.
+
+    Returns
+    -------
+    ColumnElement[str]
+        A tsquery expression, for `@@` and `ts_rank_cd`.
+    """
+    config: str = TS_CONFIG.get(detect_language(query), "english")
+    plain = cast(func.plainto_tsquery(config, query), Text)
+    return func.to_tsquery("simple", func.replace(plain, " & ", " | "))
+
+
+def _scoped_query(
+    user_id: UUID,
+    document_ids: list[UUID] | None = None,
+    source_types: list[SourceType] | None = None,
+    edition_id: UUID | None = None,
+    course_id: UUID | None = None,
+) -> ChunkSelect:
+    """The chunks this user may see, before any ranking.
+
+    `chunks` has no `user_id` column, so ownership comes from the join to
+    `documents`. Every ranking strategy builds on this, so that filter is
+    written once.
+
+    Parameters
+    ----------
+    user_id : UUID
+        The ID of the current user.
+    document_ids : list[UUID] | None
+        Restrict the search to these documents. None searches all of them.
+    source_types : list[SourceType] | None
+        Restrict the search to these kinds of material.
+    edition_id : UUID | None
+        Restrict the search to the material assigned to one lecture edition.
+        None searches every edition.
+    course_id : UUID | None
+        Restrict the search to the material assigned to any edition of one
+        course. Material assigned to no edition is never in scope here.
+
+    Returns
+    -------
+    Select
+        A select ready for a `where` and an `order_by`.
+    """
+    # Build the base query joining chunks with documents
+    stmt = (
+        select(
+            Chunks.id,
+            Chunks.document_id,
+            Documents.title,
+            Chunks.chunk_index,
+            Chunks.content,
+            Chunks.meta_data,
+        )
+        .join(Documents, Chunks.document_id == Documents.id)
+        .where(Documents.user_id == user_id)
+    )
+    # Apply document id and source type filters if provided
+    if document_ids:
+        stmt = stmt.where(Chunks.document_id.in_(document_ids))
+    if source_types:
+        stmt = stmt.where(Documents.source_type.in_(source_types))
+    # a subquery, not a join: a document can belong to several editions, and a
+    # join would then return the same chunk once per edition
+    if edition_id:
+        stmt = stmt.where(
+            Chunks.document_id.in_(
+                select(LectureDocuments.document_id).where(
+                    LectureDocuments.edition_id == edition_id
+                )
+            )
+        )
+    # one hop further out: every edition of the course. Passing both narrows to
+    # the edition, since the two conditions stack
+    if course_id:
+        stmt = stmt.where(
+            Chunks.document_id.in_(
+                select(LectureDocuments.document_id)
+                .join(
+                    LectureEditions,
+                    LectureEditions.id == LectureDocuments.edition_id,
+                )
+                .where(LectureEditions.course_id == course_id)
+            )
+        )
+    return stmt
+
+
+async def keyword_search(
+    session: AsyncSession,
+    user_id: UUID,
+    query: str,
+    cfg: SearchConfig,
+    document_ids: list[UUID] | None = None,
+    source_types: list[SourceType] | None = None,
+    edition_id: UUID | None = None,
+    course_id: UUID | None = None,
+) -> list[RetrievedChunk]:
+    """Chunks matching the question's terms, ranked by `ts_rank_cd`.
+
+    Finds what dense search is worst at: a rare exact term appearing on one
+    page, where the embedding of the surrounding text says little about it.
+
+    Parameters
+    ----------
+    session : AsyncSession
+        The database session.
+    user_id : UUID
+        The ID of the current user.
+    query : str
+        The question, in the language of the material.
+    cfg : SearchConfig
+        Only `candidates` is used here, as the row limit.
+    document_ids : list[UUID] | None
+        Restrict the search to these documents. None searches all of them.
+    source_types : list[SourceType] | None
+        Restrict the search to these kinds of material.
+    edition_id : UUID | None
+        Restrict the search to the material assigned to one lecture edition.
+        None searches every edition.
+    course_id : UUID | None
+        Restrict the search to any edition of one course.
+
+    Returns
+    -------
+    list[RetrievedChunk]
+        Best first, at most `cfg.candidates` long. `score` is the raw
+        `ts_rank_cd` value, which is not comparable with a cosine similarity.
+        That is why fusion uses positions instead of scores.
+    """
+    tsquery: ColumnElement[str] = _or_tsquery(query)
+    rank: ColumnElement[float] = func.ts_rank_cd(Chunks.tsv, tsquery)
+    stmt = (
+        _scoped_query(user_id, document_ids, source_types, edition_id, course_id)
+        .add_columns(rank.label("score"))
+        .where(Chunks.tsv.op("@@")(tsquery))
+        .order_by(rank.desc())
+        .limit(cfg.candidates)
+    )
+    chunk_rows: Sequence[RankedChunkRow] = (await session.execute(stmt)).all()
+
+    retrieved_chunks: list[RetrievedChunk] = []
+    for position, row in enumerate(chunk_rows, start=1):
+        retrieved_chunks.append(
+            RetrievedChunk(
+                chunk_id=row.id,
+                document_id=row.document_id,
+                document_title=row.title,
+                chunk_index=row.chunk_index,
+                content=row.content,
+                pages=list(row.meta_data.get("pages", [])),
+                score=float(row.score),
+                text_rank=position,
+            )
+        )
+
+    return retrieved_chunks
+
+
+async def dense_search(
+    session: AsyncSession,
+    user_id: UUID,
+    query_vector: Embedding,
+    cfg: SearchConfig,
+    document_ids: list[UUID] | None = None,
+    source_types: list[SourceType] | None = None,
+    edition_id: UUID | None = None,
+    course_id: UUID | None = None,
+) -> list[RetrievedChunk]:
+    """Nearest chunks by cosine distance.
+
+    Parameters
+    ----------
+    session : AsyncSession
+        The database session.
+    user_id : UUID
+        The owner whose chunks may be searched.
+    query_vector : Embedding
+        The embedded question. Must come from the same model and dimensions as
+        the stored vectors, otherwise the distances are meaningless.
+    cfg : SearchConfig
+        `candidates` decides how many rows come back.
+    document_ids : list[UUID] | None
+        Restrict the search to these documents. None searches all of them.
+    source_types : list[SourceType] | None
+        Restrict the search to these kinds of material.
+    edition_id : UUID | None
+        Restrict the search to the material assigned to one lecture edition.
+        None searches every edition.
+    course_id : UUID | None
+        Restrict the search to any edition of one course.
+
+    Returns
+    -------
+    list[RetrievedChunk]
+        Ordered by similarity, best first, at most `cfg.candidates` long.
+    """
+    distance: ColumnElement[float] = _cosine_distance(query_vector)
+    stmt = (
+        _scoped_query(user_id, document_ids, source_types, edition_id, course_id)
+        # labelled, otherwise the column has no key and `row.distance` fails
+        .add_columns(distance.label("distance"))
+        .where(Chunks.embedding.is_not(None))
+        .order_by(distance)
+        .limit(cfg.candidates)
+    )
+    chunk_rows: Sequence[RankedChunkRow] = (await session.execute(stmt)).all()
+
+    retrieved_chunks: list[RetrievedChunk] = []
+    for rank, chunk_row in enumerate(chunk_rows, start=1):
+        retrieved_chunks.append(
+            RetrievedChunk(
+                chunk_id=chunk_row.id,
+                document_id=chunk_row.document_id,
+                document_title=chunk_row.title,
+                chunk_index=chunk_row.chunk_index,
+                content=chunk_row.content,
+                pages=list(chunk_row.meta_data.get("pages", [])),
+                score=1.0 - float(chunk_row.distance),
+                vector_rank=rank,
+            )
+        )
+    return retrieved_chunks
+
+
+async def search(
+    session: AsyncSession,
+    user_id: UUID,
+    query: str,
+    cfg: SearchConfig | None = None,
+    document_ids: list[UUID] | None = None,
+    source_types: list[SourceType] | None = None,
+    edition_id: UUID | None = None,
+    course_id: UUID | None = None,
+) -> list[RetrievedChunk]:
+    """Find the chunks most likely to answer a question.
+
+    Parameters
+    ----------
+    session : AsyncSession
+        The database session.
+    user_id : UUID
+        The owner whose material may be searched.
+    query : str
+        The question, in the language of the material.
+    cfg : SearchConfig | None
+        Defaults to: Dense search, 10 results out of 20 candidates.
+    document_ids : list[UUID] | None
+        Restrict to these documents.
+    source_types : list[SourceType] | None
+        Restrict the search to these kinds of material.
+    edition_id : UUID | None
+        Restrict the search to the material assigned to one lecture edition.
+        None searches every edition.
+    course_id : UUID | None
+        Restrict the search to any edition of one course.
+
+    Returns
+    -------
+    list[RetrievedChunk]
+        At most `cfg.top_k` chunks, best first. Empty for `RetrievalMode.NONE`,
+        which is the no-retrieval baseline rather than a failure.
+
+    Raises
+    ------
+    ValueError
+        If `cfg.candidates` is smaller than `cfg.top_k`, which would return
+        fewer chunks than were asked for.
+    NotImplementedError
+        For a mode that has no implementation yet, so a typo in a request is
+        never mistaken for a retrieval quality problem.
+    """
+    cfg = cfg or SearchConfig()
+    if cfg.candidates < cfg.top_k:
+        raise ValueError(
+            f"candidates ({cfg.candidates}) must be >= top_k ({cfg.top_k})"
+        )
+    if cfg.mode is RetrievalMode.NONE:
+        return []
+    if cfg.mode is not RetrievalMode.DENSE:
+        raise NotImplementedError(f"retrieval mode {cfg.mode} is not built yet")
+
+    query_vector: Embedding = (await embed([query]))[0]
+    results: list[RetrievedChunk] = await dense_search(
+        session=session,
+        user_id=user_id,
+        query_vector=query_vector,
+        cfg=cfg,
+        document_ids=document_ids,
+        source_types=source_types,
+        edition_id=edition_id,
+        course_id=course_id,
+    )
+    logger.info(f"search: {len(results)} candidates for {query!r}, keeping {cfg.top_k}")
+
+    return results[: cfg.top_k]
+
+
+async def main() -> None:
+    """Run a search from the command line and print the hits."""
+    parser = argparse.ArgumentParser(description="Search the ingested chunks.")
+    parser.add_argument("query", help="the question to search for")
+    parser.add_argument("-k", "--top-k", type=int, default=10)
+    parser.add_argument("-c", "--candidates", type=int, default=20)
+    args = parser.parse_args()
+
+    if settings.DEV_USER_ID is None:
+        raise SystemExit("DEV_USER_ID is not set, so there is no user to search as.")
+
+    cfg = SearchConfig(
+        top_k=args.top_k,
+        candidates=args.candidates,
+    )
+    async with SessionLocal() as session:
+        chunks: list[RetrievedChunk] = await search(
+            session=session,
+            user_id=settings.DEV_USER_ID,
+            query=args.query,
+            cfg=cfg,
+        )
+
+    if not chunks:
+        logger.info("No chunks found.")
+        return
+
+    for position, chunk in enumerate(chunks, start=1):
+        pages: str = ", ".join(str(p) for p in chunk.pages) or "?"
+        title: str = chunk.document_title[:38]
+        preview: str = " ".join(chunk.content.split())[:90]
+        print(f"{position:>2}. {chunk.score:.3f}  p.{pages:<10} {title}")
+        print(f"    {preview}")
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    asyncio.run(main())

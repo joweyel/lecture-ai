@@ -417,16 +417,77 @@ else:
         status_panel()
 
 # --------------------------------------------------------------------------
+# Sidebar: retrieval levers
+# --------------------------------------------------------------------------
+
+st.sidebar.divider()
+
+with st.sidebar.expander("Retrieval", expanded=False):
+    top_k = st.slider("top_k", 1, 20, 5, help="How many chunks the model is given")
+    candidates = st.slider(
+        "candidates", 10, 200, 20, step=10, help="How many rows ranked before top_k"
+    )
+    # One scope at a time, so the filters cannot intersect to nothing. The API
+    # still accepts them together, which is what the agent will need later
+    scope_kind = st.radio(
+        "Scope",
+        ["Everything", "Course", "Documents"],
+        horizontal=True,
+        help="What the search may look at",
+    )
+
+    course_scope: str | None = None
+    edition_scope: str | None = None
+    document_scope: list[str] = []
+
+    if scope_kind == "Course":
+        course_scope = st.selectbox(
+            "Course",
+            list(course_names),
+            format_func=lambda course_id: course_names[course_id],
+        )
+        of_course = editions_of.get(course_scope, {})
+        edition_scope = st.selectbox(
+            "Lecture edition",
+            [None, *of_course],
+            format_func=lambda eid: of_course[eid] if eid else "All editions",
+            help="Material assigned to no edition is never in scope here",
+        )
+    elif scope_kind == "Documents":
+        ingested = {d["id"]: d["title"] for d in documents if d["status"] == "done"}
+        document_scope = st.multiselect(
+            "Documents",
+            list(ingested),
+            format_func=lambda document_id: ingested[document_id],
+            placeholder="Pick at least one",
+        )
+
+# --------------------------------------------------------------------------
 # Main area: chat
 # --------------------------------------------------------------------------
 
 st.title("Lecture mentor")
+
+
+def render_sources(sources: list[dict]) -> None:
+    """Show every source the model was given, each in its own expander.
+
+    The label matches the `[S1]` citations in the answer, so a citation can be
+    opened and checked against the chunk it points at.
+    """
+    for position, hit in enumerate(sources, start=1):
+        pages = ", ".join(map(str, hit["pages"])) or "?"
+        with st.expander(f"[S{position}] {hit['document_title']}, p. {pages}"):
+            st.caption(f"score {hit['score']:.3f}, chunk {hit['chunk_index']}")
+            st.markdown(hit["content"])
+
 
 st.session_state.setdefault("messages", [])
 
 for message in st.session_state["messages"]:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
+        render_sources(message.get("sources", []))
 
 question = st.chat_input("Ask about your lecture material")
 if question:
@@ -434,22 +495,33 @@ if question:
     with st.chat_message("user"):
         st.markdown(question)
 
+    sources: list[dict] = []
     with st.chat_message("assistant"):
         try:
-            response = api("POST", "/chat", json={"question": question})
+            response = api(
+                "POST",
+                "/chat",
+                json={
+                    "question": question,
+                    "top_k": top_k,
+                    "candidates": candidates,
+                    "document_ids": document_scope or None,
+                    "edition_id": edition_scope,
+                    "course_id": course_scope,
+                },
+            )
         except requests.RequestException as exc:
             answer = f"Backend unreachable: {exc}"
         else:
-            if response.status_code == 404:
-                answer = (
-                    "`POST /chat` does not exist yet. Retrieval is the next "
-                    "piece of work, and this window goes live the moment the "
-                    "endpoint answers."
-                )
-            elif response.status_code == 200:
-                answer = response.json().get("answer", response.text)
+            if response.status_code == 200:
+                payload = response.json()
+                answer = payload["answer"]
+                sources = payload["sources"]
             else:
                 answer = f"{response.status_code}: {response.text}"
         st.markdown(answer)
+        render_sources(sources)
 
-    st.session_state["messages"].append({"role": "assistant", "content": answer})
+    st.session_state["messages"].append(
+        {"role": "assistant", "content": answer, "sources": sources}
+    )

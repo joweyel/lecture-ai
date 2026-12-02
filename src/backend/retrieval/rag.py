@@ -94,11 +94,14 @@ class SearchConfig:
         than `top_k` would cap the result without saying so.
     mode : RetrievalMode
         Which strategy answers.
+    rrf_k : int
+        The fusion damping constant, read only in `hybrid` mode.
     """
 
     top_k: int = 10
     candidates: int = 20
     mode: RetrievalMode = RetrievalMode.DENSE
+    rrf_k: int = 60
 
 
 def _cosine_distance(query_vector: Embedding) -> ColumnElement[float]:
@@ -424,6 +427,82 @@ async def search(
     logger.info(f"search: {len(results)} candidates for {query!r}, keeping {cfg.top_k}")
 
     return results[: cfg.top_k]
+
+
+def reciprocal_rank_fusion(
+    rankings: list[list[UUID]],
+    k: int = 60,
+) -> list[tuple[UUID, float]]:
+    """Merge ranked lists into one, using positions rather than scores.
+
+    Each chunk scores `sum(1 / (k + rank))` over the lists it appears in, so a
+    cosine distance and a `ts_rank_cd` value never have to be compared. `k`
+    is from Cormack et al. (2009).
+
+    Adapted from hareshnarola101/rag-document-qa (MIT),
+    https://github.com/hareshnarola101/rag-document-qa/blob/0dcc7be/app/retrieval/fusion.py
+
+    Parameters
+    ----------
+    rankings : list[list[UUID]]
+        One list of chunk IDs per ranker, each ordered best first.
+    k : int, default 60
+        The damping constant. Larger flattens the advantage of the top ranks.
+
+    Returns
+    -------
+    list[tuple[UUID, float]]
+        Chunk IDs with their fused score, best first.
+
+    Raises
+    ------
+    ValueError
+        If `k` is not positive, which would divide by zero at rank `-k`.
+    """
+    if k <= 0:
+        raise ValueError("k must be positive")
+
+    scores: dict[UUID, float] = {}
+    for ranking in rankings:
+        for rank, chunk_id in enumerate(dict.fromkeys(ranking), start=1):
+            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
+    return sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+
+
+async def hybrid_search(
+    session: AsyncSession,
+    user_id: UUID,
+    query: str,
+    cfg: SearchConfig,
+    document_ids: list[UUID] | None = None,
+    source_types: list[SourceType] | None = None,
+    edition_id: UUID | None = None,
+    course_id: UUID | None = None,
+) -> None:
+    """Run a hybrid search using multiple rankers."""
+    query_vector: Embedding = (await embed([query]))[0]
+    semantic_search_results: list[RetrievedChunk] = await dense_search(  # noqa: F841
+        session=session,
+        user_id=user_id,
+        query_vector=query_vector,
+        cfg=cfg,
+        document_ids=document_ids,
+        source_types=source_types,
+        edition_id=edition_id,
+        course_id=course_id,
+    )
+    fulltext_search_results: list[RetrievedChunk] = await keyword_search(  # noqa: F841
+        session=session,
+        user_id=user_id,
+        query=query,
+        cfg=cfg,
+        document_ids=document_ids,
+        source_types=source_types,
+        edition_id=edition_id,
+        course_id=course_id,
+    )
+
+    # TODO: use the results!
 
 
 async def main() -> None:

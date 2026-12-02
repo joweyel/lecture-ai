@@ -30,5 +30,9 @@ class Settings(BaseSettings):
     CHAT_MODEL: str = "gpt-4o-mini"
     CHAT_TEMPERATURE: float = 0.0
 
+    # Prompts. Relative paths resolve against the backend root. Point this at
+    # another file to run the eval against different wording.
+    PROMPTS_FILE: Path = Path("prompts/default.yaml")
+
 
 settings = Settings()

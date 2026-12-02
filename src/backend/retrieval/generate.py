@@ -2,18 +2,14 @@ import logging
 from collections.abc import Sequence
 from functools import lru_cache
 
+from langchain_core.messages import AIMessage
 from langchain_openai import ChatOpenAI
 
 from config import settings
+from retrieval.prompts import system_prompt
 from retrieval.rag import RetrievedChunk
 
 logger = logging.getLogger(__name__)
-
-SYSTEM_PROMPT = """You are a lecture mentor. Answer the question using only the
-numbered sources below. Cite the sources you used inline as [S1], [S2].
-
-If the sources do not contain the answer, say so plainly and do not fall back
-on your own knowledge. Answer in the language of the question."""
 
 
 @lru_cache
@@ -56,7 +52,11 @@ def build_context(chunks: Sequence[RetrievedChunk]) -> str:
     return "\n\n".join(blocks)
 
 
-async def generate(question: str, chunks: Sequence[RetrievedChunk]) -> str:
+async def generate(
+    question: str,
+    chunks: Sequence[RetrievedChunk],
+    prompt_variant: str = "permissive",
+) -> str:
     """Answer a question from the retrieved chunks.
 
     Parameters
@@ -66,16 +66,24 @@ async def generate(question: str, chunks: Sequence[RetrievedChunk]) -> str:
     chunks : Sequence[RetrievedChunk]
         The retrieved chunks. Empty runs without retrieval, which is the
         baseline rather than a failure.
+    prompt_variant : str, default "permissive"
+        Which system prompt to use, one of `variants()`.
 
     Returns
     -------
     str
         The answer, with inline `[S1]` labels pointing at the sources.
+
+    Raises
+    ------
+    KeyError
+        If the loaded prompt file has no such variant.
     """
     context = build_context(chunks) or "No sources were retrieved."
     messages = [
-        ("system", SYSTEM_PROMPT),
+        ("system", system_prompt(prompt_variant)),
         ("human", f"Sources:\n\n{context}\n\nQuestion: {question}"),
     ]
-    response = await get_chat_model().ainvoke(messages)
-    return str(response.content)
+    response: AIMessage = await get_chat_model().ainvoke(messages)
+    answer: str = str(response.content)
+    return answer

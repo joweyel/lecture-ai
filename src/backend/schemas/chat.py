@@ -19,7 +19,12 @@ class ChatRequest(BaseModel):
     model: str | None = Field(
         None, description="Overrides the configured chat model for this request"
     )
-    # prompt_variant: str = Field("A", description="Which system prompt to use")
+    prompt_variant: str = Field(
+        "permissive", description="Which answer prompt to use, see `PROMPTS_FILE`"
+    )
+    normalize_query: bool = Field(
+        True, description="Rewrite the question into a search query before embedding"
+    )
     top_k: int | None = Field(
         None, ge=1, le=50, description="How many chunks to give the model"
     )

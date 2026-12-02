@@ -9,8 +9,6 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
-type Prompts = dict[str, str | dict[str, str]]
-
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -46,7 +44,7 @@ def get_prompts(
     if not path.is_absolute():
         path = BACKEND_ROOT / path
 
-    prompts: Prompts = yaml.safe_load(path.read_text(encoding="utf-8"))
+    prompts: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
     for key in required:
         if not prompts.get(key):
             raise ValueError(f"{path}: needs a non-empty '{key}'")

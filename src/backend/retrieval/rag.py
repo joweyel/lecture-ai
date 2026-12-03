@@ -1,8 +1,16 @@
+"""
+Retrieval over the ingested chunks: dense, full text, and the two fused.
+
+Parts of this file are adapted from hareshnarola101/rag-document-qa (MIT),
+https://github.com/hareshnarola101/rag-document-qa. The functions concerned
+name the exact source in their own docstrings.
+"""
+
 import argparse
 import asyncio
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from uuid import UUID
 
@@ -33,6 +41,7 @@ TS_CONFIG: dict[Lang, str] = {Lang.DE: "german", Lang.EN: "english"}
 class RetrievalMode(StrEnum):
     NONE = "none"
     DENSE = "dense"
+    KEYWORD = "keyword"
     HYBRID = "hybrid"
     AGENTIC = "agentic"
 
@@ -410,20 +419,48 @@ async def search(
         )
     if cfg.mode is RetrievalMode.NONE:
         return []
-    if cfg.mode is not RetrievalMode.DENSE:
+    if cfg.mode is RetrievalMode.AGENTIC:
         raise NotImplementedError(f"retrieval mode {cfg.mode} is not built yet")
 
-    query_vector: Embedding = (await embed([query]))[0]
-    results: list[RetrievedChunk] = await dense_search(
-        session=session,
-        user_id=user_id,
-        query_vector=query_vector,
-        cfg=cfg,
-        document_ids=document_ids,
-        source_types=source_types,
-        edition_id=edition_id,
-        course_id=course_id,
-    )
+    results: list[RetrievedChunk]
+    match cfg.mode:
+        case RetrievalMode.DENSE:
+            # embedded here rather than in `dense_search`, which takes a vector
+            # so the agentic loop can reuse one embedding across calls
+            query_vector: Embedding = (await embed([query]))[0]
+            results = await dense_search(
+                session=session,
+                user_id=user_id,
+                query_vector=query_vector,
+                cfg=cfg,
+                document_ids=document_ids,
+                source_types=source_types,
+                edition_id=edition_id,
+                course_id=course_id,
+            )
+        case RetrievalMode.KEYWORD:
+            results = await keyword_search(
+                session=session,
+                user_id=user_id,
+                query=query,
+                cfg=cfg,
+                document_ids=document_ids,
+                source_types=source_types,
+                edition_id=edition_id,
+                course_id=course_id,
+            )
+        case _:
+            # hybrid embeds internally, so no vector is built here
+            results = await hybrid_search(
+                session=session,
+                user_id=user_id,
+                query=query,
+                cfg=cfg,
+                document_ids=document_ids,
+                source_types=source_types,
+                edition_id=edition_id,
+                course_id=course_id,
+            )
     logger.info(f"search: {len(results)} candidates for {query!r}, keeping {cfg.top_k}")
 
     return results[: cfg.top_k]
@@ -462,11 +499,11 @@ def reciprocal_rank_fusion(
     if k <= 0:
         raise ValueError("k must be positive")
 
-    scores: dict[UUID, float] = {}
+    rrf_scores: dict[UUID, float] = {}
     for ranking in rankings:
         for rank, chunk_id in enumerate(dict.fromkeys(ranking), start=1):
-            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
-    return sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+            rrf_scores[chunk_id] = rrf_scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
+    return sorted(rrf_scores.items(), key=lambda pair: pair[1], reverse=True)
 
 
 async def hybrid_search(
@@ -478,10 +515,10 @@ async def hybrid_search(
     source_types: list[SourceType] | None = None,
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
-) -> None:
+) -> list[RetrievedChunk]:
     """Run a hybrid search using multiple rankers."""
     query_vector: Embedding = (await embed([query]))[0]
-    semantic_search_results: list[RetrievedChunk] = await dense_search(  # noqa: F841
+    semantic_search_results: list[RetrievedChunk] = await dense_search(
         session=session,
         user_id=user_id,
         query_vector=query_vector,
@@ -491,7 +528,7 @@ async def hybrid_search(
         edition_id=edition_id,
         course_id=course_id,
     )
-    fulltext_search_results: list[RetrievedChunk] = await keyword_search(  # noqa: F841
+    fulltext_search_results: list[RetrievedChunk] = await keyword_search(
         session=session,
         user_id=user_id,
         query=query,
@@ -501,8 +538,42 @@ async def hybrid_search(
         edition_id=edition_id,
         course_id=course_id,
     )
+    # fusion returns bare IDs, so keep the chunk data reachable by ID
+    chunk_by_id: dict[UUID, RetrievedChunk] = {
+        chunk.chunk_id: chunk
+        for chunk in (*semantic_search_results, *fulltext_search_results)
+    }
 
-    # TODO: use the results!
+    # Ranks of each rankers resulting chunks
+    semantic_ranks: dict[UUID, int | None] = {
+        chunk.chunk_id: chunk.vector_rank for chunk in semantic_search_results
+    }
+    fulltext_ranks: dict[UUID, int | None] = {
+        chunk.chunk_id: chunk.text_rank for chunk in fulltext_search_results
+    }
+
+    # RRF
+    rankings: list[list[UUID]] = [
+        [chunk.chunk_id for chunk in semantic_search_results],
+        [chunk.chunk_id for chunk in fulltext_search_results],
+    ]
+    fused_results: list[tuple[UUID, float]] = reciprocal_rank_fusion(
+        rankings=rankings,
+        k=cfg.rrf_k,
+    )
+
+    # Using rrf-ed chunk ids, create RetrievedChunk objects with fused scores and ranks
+    fused_chunks: list[RetrievedChunk] = [
+        replace(
+            chunk_by_id[chunk_id],  # Chunks dataclass object to be updated
+            score=score,
+            vector_rank=semantic_ranks.get(chunk_id),
+            text_rank=fulltext_ranks.get(chunk_id),
+        )
+        for chunk_id, score in fused_results
+    ]
+
+    return fused_chunks
 
 
 async def main() -> None:
@@ -511,6 +582,14 @@ async def main() -> None:
     parser.add_argument("query", help="the question to search for")
     parser.add_argument("-k", "--top-k", type=int, default=10)
     parser.add_argument("-c", "--candidates", type=int, default=20)
+    parser.add_argument(
+        "-m",
+        "--mode",
+        default=RetrievalMode.DENSE,
+        type=RetrievalMode,
+        choices=list(RetrievalMode),
+        help="which retrieval strategy to use",
+    )
     args = parser.parse_args()
 
     if settings.DEV_USER_ID is None:
@@ -519,6 +598,7 @@ async def main() -> None:
     cfg = SearchConfig(
         top_k=args.top_k,
         candidates=args.candidates,
+        mode=args.mode,
     )
     async with SessionLocal() as session:
         chunks: list[RetrievedChunk] = await search(

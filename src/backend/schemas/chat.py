@@ -13,7 +13,7 @@ class ChatRequest(BaseModel):
     """
 
     question: str = Field(min_length=1, max_length=2000, description="The question")
-    retrieval_mode: Literal["none", "dense"] = Field(
+    retrieval_mode: Literal["none", "dense", "keyword", "hybrid"] = Field(
         "dense", description="`none` skips retrieval and is the baseline"
     )
     model: str | None = Field(

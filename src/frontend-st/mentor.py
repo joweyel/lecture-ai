@@ -423,6 +423,11 @@ else:
 st.sidebar.divider()
 
 with st.sidebar.expander("Retrieval", expanded=False):
+    retrieval_mode = st.selectbox(
+        "Mode",
+        ["dense", "keyword", "hybrid", "none"],
+        help="How chunks are found. `none` retrieves nothing and is the baseline",
+    )
     top_k = st.slider("top_k", 1, 20, 5, help="How many chunks the model is given")
     candidates = st.slider(
         "candidates", 10, 200, 20, step=10, help="How many rows ranked before top_k"
@@ -503,6 +508,7 @@ if question:
                 "/chat",
                 json={
                     "question": question,
+                    "retrieval_mode": retrieval_mode,
                     "top_k": top_k,
                     "candidates": candidates,
                     "document_ids": document_scope or None,

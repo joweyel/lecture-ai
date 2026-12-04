@@ -9,12 +9,17 @@ name the exact source in their own docstrings.
 import argparse
 import asyncio
 import logging
+import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from uuid import UUID
 
 from langsmith import traceable
+from rank_bm25 import BM25Okapi
+from snowballstemmer import stemmer
+from snowballstemmer.basestemmer import BaseStemmer
 from sqlalchemy import ColumnElement, Row, Select, Text, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +41,11 @@ type RankedChunkRow = Row[UUID, UUID, str, int, str, dict, float]
 
 # Map language codes to PostgreSQL text search configurations
 TS_CONFIG: dict[Lang, str] = {Lang.DE: "german", Lang.EN: "english"}
+# One per language, built once. Stems a question the way Postgres stemmed the chunks
+STEMMERS: dict[Lang, stemmer] = {
+    Lang.DE: stemmer("german"),
+    Lang.EN: stemmer("english"),
+}
 
 
 class RetrievalMode(StrEnum):
@@ -150,6 +160,33 @@ def _or_tsquery(query: str) -> ColumnElement[str]:
     return func.to_tsquery("simple", func.replace(plain, " & ", " | "))
 
 
+def search_terms(text: str, lang: Lang | None = None) -> list[str]:
+    """Split text into the stemmed terms BM25 matches on.
+
+    `rank_bm25` compares terms with `==` and preprocesses nothing, so the
+    corpus and the question must pass through this same function. Snowball is
+    the stemmer Postgres uses, and NFKC additionally folds the ligatures PDF
+    extraction leaves behind, so `eﬃcient` matches `efficient`.
+
+    Parameters
+    ----------
+    text : str
+        A question, or a chunk's content.
+    lang : Lang | None
+        Which stemmer to use. None detects it from the text.
+
+    Returns
+    -------
+    list[str]
+        Casefolded, NFKC normalized, stemmed terms, in order, with repeats.
+    """
+    language: Lang = lang or detect_language(text)
+    composed: str = unicodedata.normalize("NFKC", text).casefold()
+    snowball: BaseStemmer = STEMMERS.get(language, STEMMERS[Lang.EN])
+    words: list[str] = re.findall(r"\w+", composed)
+    return snowball.stemWords(words)
+
+
 def _scoped_query(
     user_id: UUID,
     document_ids: list[UUID] | None = None,
@@ -237,10 +274,12 @@ async def keyword_search(
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
 ) -> list[RetrievedChunk]:
-    """Chunks matching the question's terms, ranked by `ts_rank_cd`.
+    """Chunks matching the question's terms, ranked by BM25.
 
-    Finds what dense search is worst at: a rare exact term appearing on one
-    page, where the embedding of the surrounding text says little about it.
+    Matches terms exactly, so it retrieves rare identifiers that dense search
+    ranks poorly. Scoring is done in Python over the chunks in scope, because
+    Postgres has no BM25 function and `ts_rank_cd` does not weight a term by
+    how rare it is.
 
     Parameters
     ----------
@@ -251,7 +290,7 @@ async def keyword_search(
     query : str
         The question, in the language of the material.
     cfg : SearchConfig
-        Only `candidates` is used here, as the row limit.
+        Only `candidates` is used here, as the cutoff after ranking.
     document_ids : list[UUID] | None
         Restrict the search to these documents. None searches all of them.
     source_types : list[SourceType] | None
@@ -265,23 +304,27 @@ async def keyword_search(
     Returns
     -------
     list[RetrievedChunk]
-        Best first, at most `cfg.candidates` long. `score` is the raw
-        `ts_rank_cd` value, which is not comparable with a cosine similarity.
-        That is why fusion uses positions instead of scores.
+        Best first, at most `cfg.candidates` long. `score` is a BM25 value,
+        not comparable with a cosine similarity, so fusion uses positions.
     """
-    tsquery: ColumnElement[str] = _or_tsquery(query)
-    rank: ColumnElement[float] = func.ts_rank_cd(Chunks.tsv, tsquery)
-    stmt = (
-        _scoped_query(user_id, document_ids, source_types, edition_id, course_id)
-        .add_columns(rank.label("score"))
-        .where(Chunks.tsv.op("@@")(tsquery))
-        .order_by(rank.desc())
-        .limit(cfg.candidates)
+    stmt = _scoped_query(user_id, document_ids, source_types, edition_id, course_id)
+    chunk_rows: Sequence[ChunkRow] = (await session.execute(stmt)).all()
+    if not chunk_rows:
+        return []
+
+    index = BM25Okapi([search_terms(row.content) for row in chunk_rows])
+    scores = index.get_scores(search_terms(query))
+    scored = (
+        (row, float(score))
+        for row, score in zip(chunk_rows, scores, strict=True)
+        if score > 0.0
     )
-    chunk_rows: Sequence[RankedChunkRow] = (await session.execute(stmt)).all()
+    ranked_chunk_rows: list[tuple[ChunkRow, float]] = sorted(
+        scored, key=lambda pair: pair[1], reverse=True
+    )[: cfg.candidates]
 
     retrieved_chunks: list[RetrievedChunk] = []
-    for position, row in enumerate(chunk_rows, start=1):
+    for position, (row, score) in enumerate(ranked_chunk_rows, start=1):
         retrieved_chunks.append(
             RetrievedChunk(
                 chunk_id=row.id,
@@ -290,7 +333,7 @@ async def keyword_search(
                 chunk_index=row.chunk_index,
                 content=row.content,
                 pages=list(row.meta_data.get("pages", [])),
-                score=float(row.score),
+                score=score,
                 text_rank=position,
             )
         )

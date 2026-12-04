@@ -29,6 +29,8 @@ dependencies = [
     "langchain-huggingface>=1.2.3",
     "python-multipart>=0.0.32",
     "pyyaml",                                 # prompts/*.yaml
+    "rank-bm25>=0.2.2",
+    "snowballstemmer>=3.2.1",
 ]
 
 [dependency-groups]

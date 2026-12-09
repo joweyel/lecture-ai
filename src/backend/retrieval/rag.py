@@ -41,8 +41,8 @@ type RankedChunkRow = Row[UUID, UUID, str, int, str, dict, float]
 
 # Map language codes to PostgreSQL text search configurations
 TS_CONFIG: dict[Lang, str] = {Lang.DE: "german", Lang.EN: "english"}
-# One per language, built once. Stems a question the way Postgres stemmed the chunks
-STEMMERS: dict[Lang, stemmer] = {
+# One per language, built once. `search_terms` picks one by language
+STEMMERS: dict[Lang, BaseStemmer] = {
     Lang.DE: stemmer("german"),
     Lang.EN: stemmer("english"),
 }
@@ -79,8 +79,9 @@ class RetrievedChunk:
     content : str
         The chunk text, contextualized at ingestion.
     score : float
-        Cosine similarity, `1 - distance`, from dense search. A raw
-        `ts_rank_cd` value from keyword search. Comparable within one search.
+        Cosine similarity, `1 - distance`, from dense search. A raw BM25
+        value from keyword search. An RRF score from hybrid. Comparable within
+        one search, never across two.
     vector_rank : int | None
         1-based position in the dense ranking, None if that ranker missed it.
     text_rank : int | None
@@ -131,6 +132,8 @@ def _cosine_distance(query_vector: Embedding) -> ColumnElement[float]:
 def _or_tsquery(query: str) -> ColumnElement[str]:
     """Parse a question into a tsquery whose terms are ORed.
 
+    TODO: Deprecated -> to remove later
+
     `plainto_tsquery` stems and drops stop words but ANDs every term, which is
     too strict for a question: one unusual word and nothing matches. Parsing
     once, swapping `&` for `|`, then re-parsing with the `simple` config gives
@@ -164,8 +167,8 @@ def search_terms(text: str, lang: Lang | None = None) -> list[str]:
     """Split text into the stemmed terms BM25 matches on.
 
     `rank_bm25` compares terms with `==` and preprocesses nothing, so the
-    corpus and the question must pass through this same function. Snowball is
-    the stemmer Postgres uses, and NFKC additionally folds the ligatures PDF
+    corpus and the question must pass through this same function. NFKC also
+    folds the ligatures PDF
     extraction leaves behind, so `eﬃcient` matches `efficient`.
 
     Parameters
@@ -238,7 +241,7 @@ def _scoped_query(
         stmt = stmt.where(Chunks.document_id.in_(document_ids))
     if source_types:
         stmt = stmt.where(Documents.source_type.in_(source_types))
-    # a subquery, not a join: a document can belong to several editions, and a
+    # A subquery, not a join: a document can belong to several editions, and a
     # join would then return the same chunk once per edition
     if edition_id:
         stmt = stmt.where(
@@ -248,7 +251,7 @@ def _scoped_query(
                 )
             )
         )
-    # one hop further out: every edition of the course. Passing both narrows to
+    # One hop further out: every edition of the course. Passing both narrows to
     # the edition, since the two conditions stack
     if course_id:
         stmt = stmt.where(
@@ -312,13 +315,18 @@ async def keyword_search(
     if not chunk_rows:
         return []
 
-    index = BM25Okapi([search_terms(row.content) for row in chunk_rows])
-    scores = index.get_scores(search_terms(query))
+    # One stemmer for both sides, taken from the question: a chunk stemmed
+    # differently from the query can never match, BM25 compares terms with ==
+    lang: Lang | None = detect_language(query)
+    index = BM25Okapi([search_terms(row.content, lang) for row in chunk_rows])
+    scores = index.get_scores(search_terms(query, lang))
+    # Drop the chunks sharing no term with the question, which is most of them
     scored = (
         (row, float(score))
         for row, score in zip(chunk_rows, scores, strict=True)
         if score > 0.0
     )
+    # best first, cut to the candidate budget
     ranked_chunk_rows: list[tuple[ChunkRow, float]] = sorted(
         scored, key=lambda pair: pair[1], reverse=True
     )[: cfg.candidates]
@@ -468,7 +476,7 @@ async def search(
     results: list[RetrievedChunk]
     match cfg.mode:
         case RetrievalMode.DENSE:
-            # embedded here rather than in `dense_search`, which takes a vector
+            # Embedded here rather than in `dense_search`, which takes a vector
             # so the agentic loop can reuse one embedding across calls
             query_vector: Embedding = (await embed([query]))[0]
             results = await dense_search(
@@ -493,7 +501,7 @@ async def search(
                 course_id=course_id,
             )
         case _:
-            # hybrid embeds internally, so no vector is built here
+            # Hybrid Search embeds internally (no vector is built before the call)
             results = await hybrid_search(
                 session=session,
                 user_id=user_id,
@@ -516,8 +524,8 @@ def reciprocal_rank_fusion(
     """Merge ranked lists into one, using positions rather than scores.
 
     Each chunk scores `sum(1 / (k + rank))` over the lists it appears in, so a
-    cosine distance and a `ts_rank_cd` value never have to be compared. `k`
-    is from Cormack et al. (2009).
+    cosine distance and a BM25 value never have to be compared. `k` is from
+    Cormack et al. (2009).
 
     Adapted from hareshnarola101/rag-document-qa (MIT),
     https://github.com/hareshnarola101/rag-document-qa/blob/0dcc7be/app/retrieval/fusion.py
@@ -559,7 +567,43 @@ async def hybrid_search(
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
 ) -> list[RetrievedChunk]:
-    """Run a hybrid search using multiple rankers."""
+    """Dense and keyword search over the same scope, merged by RRF.
+
+    Each ranker finds what the other misses: dense matches paraphrases, keyword
+    matches rare identifiers. A cosine distance and a BM25 value are on
+    different scales and cannot be compared, so the merge uses positions, not
+    scores.
+
+
+    Parameters
+    ----------
+    session : AsyncSession
+        The database session.
+    user_id : UUID
+        The owner whose chunks may be searched.
+    query : str
+        The question, in the language of the material.
+    cfg : SearchConfig
+        `candidates` caps each ranker separately, `rrf_k` damps the merge.
+    document_ids : list[UUID] | None
+        Restrict the search to these documents. None searches all of them.
+    source_types : list[SourceType] | None
+        Restrict the search to these types of material.
+    edition_id : UUID | None
+        Restrict the search to the material assigned to one lecture edition.
+        None searches every edition.
+    course_id : UUID | None
+        Restrict the search to any edition of one course.
+
+    Returns
+    -------
+    list[RetrievedChunk]
+        Best first. `score` is an RRF score, comparable only within this list.
+        `vector_rank` and `text_rank` are kept so it is visible which ranker
+        found a chunk, and None means that ranker missed it. Up to
+        `2 * cfg.candidates` long, because the result is the union of both
+        rankers: `search` applies `top_k`.
+    """
     query_vector: Embedding = (await embed([query]))[0]
     semantic_search_results: list[RetrievedChunk] = await dense_search(
         session=session,

@@ -39,13 +39,16 @@ async def ask(
     user_id: CurrentUserId
         The ID of the current user.
     chat_request: ChatRequest
-        The question, the retrieval mode and the optional `top_k`.
+        The question, plus every optional lever: `retrieval_mode`, `model`,
+        `prompt_variant`, `normalize_query`, `top_k`, `candidates` and the
+        scope as `document_ids`, `edition_id` or `course_id`.
 
     Returns
     -------
     dict[str, Any]
-        The stored row's `id`, the answer, and the sources it was given, in
-        `[S1]` order.
+        The stored row's `id`, the answer, the sources it was given in `[S1]`
+        order, and the settings that produced it: `retrieval_mode`, `model`,
+        `prompt_variant`, `search_query`, `top_k` and `candidates`.
 
     Raises
     ------
@@ -84,7 +87,10 @@ async def ask(
         course_id=chat_request.course_id,
     )
     response: AIMessage = await generate(
-        chat_request.question, chunks, chat_request.prompt_variant
+        chat_request.question,
+        chunks,
+        chat_request.prompt_variant,
+        chat_request.model,
     )
     latency_ms = int((perf_counter() - started) * 1000)
 

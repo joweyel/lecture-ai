@@ -18,17 +18,26 @@ logger = logging.getLogger(__name__)
 
 
 @lru_cache
-def get_chat_model() -> ChatOpenAI:
-    """Build the configured chat model, cached so the client is reused.
+def get_chat_model(model: str | None = None) -> ChatOpenAI:
+    """Build a chat model, cached per argument.
+
+    Temperature is fixed by `CHAT_TEMPERATURE`. Making it a parameter means
+    adding it here, or the cache returns a client with the previous temperature.
+
+    Parameters
+    ----------
+    model : str | None
+        Which model to build. None falls back to `CHAT_MODEL`.
 
     Returns
     -------
     ChatOpenAI
-        The chat model named by `CHAT_MODEL`.
+        The requested chat model.
     """
-    logger.info(f"get_chat_model: building {settings.CHAT_MODEL}")
+    name: str = model or settings.CHAT_MODEL
+    logger.info(f"get_chat_model: building {name}")
     return ChatOpenAI(
-        model=settings.CHAT_MODEL,
+        model=name,
         temperature=settings.CHAT_TEMPERATURE,
         api_key=settings.OPENAI_API_KEY,
     )
@@ -61,6 +70,7 @@ async def generate(
     question: str,
     chunks: Sequence[RetrievedChunk],
     prompt_variant: str = "permissive",
+    model: str | None = None,
 ) -> AIMessage:
     """Answer a question from the retrieved chunks.
 
@@ -73,6 +83,8 @@ async def generate(
         baseline rather than a failure.
     prompt_variant : str, default "permissive"
         Which system prompt to use, one of `variants()`.
+    model : str | None
+        Which chat model answers. None falls back to `CHAT_MODEL`.
 
     Returns
     -------
@@ -91,4 +103,4 @@ async def generate(
         SystemMessage(system_prompt(prompt_variant)),
         HumanMessage(f"Sources:\n\n{context}\n\nQuestion: {question}"),
     ]
-    return await get_chat_model().ainvoke(messages)
+    return await get_chat_model(model).ainvoke(messages)

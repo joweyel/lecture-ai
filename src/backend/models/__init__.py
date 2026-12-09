@@ -1,4 +1,5 @@
 from models.base import Base
+from models.chat import ChatAnswers
 from models.chunk import Chunks
 from models.document import Documents
 from models.enums import IngestionStatus, Lang, SourceType
@@ -7,6 +8,7 @@ from models.user import Users
 
 __all__ = [
     "Base",
+    "ChatAnswers",
     "Chunks",
     "Courses",
     "Documents",

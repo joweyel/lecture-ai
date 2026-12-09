@@ -126,19 +126,21 @@ CREATE TABLE "chat_answers" (
   "user_id" UUID NOT NULL,
   "conversation_id" UUID,                      -- unused for now, groups turns later
   "question" TEXT NOT NULL,
+  "search_query" TEXT NOT NULL,                -- what retrieval saw, after the rewrite
   "answer" TEXT NOT NULL,
   "citations" JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{chunk_id, page}]
   "retrieved_chunk_ids" UUID[] NOT NULL DEFAULT '{}',
-  "retrieval_mode" TEXT NOT NULL,              -- none | dense | hybrid | agentic
+  "retrieval_mode" TEXT NOT NULL,              -- none | dense | keyword | hybrid | agentic
   "model" TEXT NOT NULL,
   "prompt_variant" TEXT NOT NULL,
-  "prompt_tokens" INTEGER,
-  "completion_tokens" INTEGER,
+  "normalize_query" BOOLEAN NOT NULL,          -- whether search_query was rewritten
+  "input_tokens" INTEGER,
+  "output_tokens" INTEGER,
   "latency_ms" INTEGER,
   "created_at" timestamptz NOT NULL DEFAULT (now()),
   CONSTRAINT "chat_answers_tokens_nonnegative" CHECK (
-    ("prompt_tokens" IS NULL OR "prompt_tokens" >= 0)
-    AND ("completion_tokens" IS NULL OR "completion_tokens" >= 0)
+    ("input_tokens" IS NULL OR "input_tokens" >= 0)
+    AND ("output_tokens" IS NULL OR "output_tokens" >= 0)
   )
 );
 

@@ -2,7 +2,12 @@ import logging
 from collections.abc import Sequence
 from functools import lru_cache
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+)
 from langchain_openai import ChatOpenAI
 
 from config import settings
@@ -56,7 +61,7 @@ async def generate(
     question: str,
     chunks: Sequence[RetrievedChunk],
     prompt_variant: str = "permissive",
-) -> str:
+) -> AIMessage:
     """Answer a question from the retrieved chunks.
 
     Parameters
@@ -71,19 +76,19 @@ async def generate(
 
     Returns
     -------
-    str
-        The answer, with inline `[S1]` labels pointing at the sources.
+    AIMessage
+        The answer with inline `[S1]` labels in `content`, the token counts in
+        `usage_metadata`, and the model snapshot and `finish_reason` in
+        `response_metadata`. The caller stores what it needs.
 
     Raises
     ------
     KeyError
         If the loaded prompt file has no such variant.
     """
-    context = build_context(chunks) or "No sources were retrieved."
-    messages = [
-        ("system", system_prompt(prompt_variant)),
-        ("human", f"Sources:\n\n{context}\n\nQuestion: {question}"),
+    context: str = build_context(chunks) or "No sources were retrieved."
+    messages: list[BaseMessage] = [
+        SystemMessage(system_prompt(prompt_variant)),
+        HumanMessage(f"Sources:\n\n{context}\n\nQuestion: {question}"),
     ]
-    response: AIMessage = await get_chat_model().ainvoke(messages)
-    answer: str = str(response.content)
-    return answer
+    return await get_chat_model().ainvoke(messages)

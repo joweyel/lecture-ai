@@ -13,6 +13,13 @@ class ChatRequest(BaseModel):
     """
 
     question: str = Field(min_length=1, max_length=2000, description="The question")
+    conversation_id: UUID | None = Field(
+        None,
+        description=(
+            "The conversation this turn belongs to, as returned by a previous "
+            "answer. None starts a new one"
+        ),
+    )
     retrieval_mode: Literal["none", "dense", "keyword", "hybrid"] = Field(
         "dense", description="`none` skips retrieval and is the baseline"
     )

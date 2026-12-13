@@ -1,10 +1,13 @@
 from time import perf_counter
 from typing import Any
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, status
 from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langsmith import traceable
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import CurrentUserId
 from config import settings
@@ -17,6 +20,53 @@ from retrieval.rewrite import normalize_query
 from schemas.chat import ChatRequest
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+async def conversation_history(
+    session: AsyncSession,
+    conversation_id: UUID,
+    user_id: UUID,
+    limit: int = 5,
+) -> list[tuple[str, str]]:
+    """Read the most recent question-and-answer pairs of one conversation.
+
+    The history lives in `chat_answers` rather than a store of its own, so the
+    rows the eval reads and the rows a follow-up sees are the same rows. Kept
+    in one function: swapping it for a LangGraph checkpointer later is then
+    deleting this, not hunting a `SELECT` inlined across the handler.
+
+    Parameters
+    ----------
+    session: AsyncSession
+        The database session.
+    conversation_id: UUID
+        Which conversation to read.
+    user_id: UUID
+        Whose conversation it must be. Not optional: without it a guessed
+        `conversation_id` reads somebody else's history.
+    limit: int
+        How many pairs to read, counting back from the newest.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        `(question, answer)`, oldest first, so the list reads as a transcript.
+        Empty on the first question of a conversation.
+    """
+    rows = await session.execute(
+        select(ChatAnswers.question, ChatAnswers.answer)
+        .where(
+            ChatAnswers.conversation_id == conversation_id,
+            ChatAnswers.user_id == user_id,
+        )
+        # newest first, then reversed below: LIMIT has to cut the oldest
+        .order_by(ChatAnswers.created_at.desc())
+        .limit(limit)
+    )
+    history: list[tuple[str, str]] = [
+        (question, answer) for question, answer in rows.all()
+    ]
+    return history[::-1]
 
 
 @router.post("")
@@ -39,16 +89,18 @@ async def ask(
     user_id: CurrentUserId
         The ID of the current user.
     chat_request: ChatRequest
-        The question, plus every optional lever: `retrieval_mode`, `model`,
-        `prompt_variant`, `normalize_query`, `top_k`, `candidates` and the
-        scope as `document_ids`, `edition_id` or `course_id`.
+        The question, plus every optional lever: `conversation_id`,
+        `retrieval_mode`, `model`, `prompt_variant`, `normalize_query`,
+        `top_k`, `candidates` and the scope as `document_ids`, `edition_id`
+        or `course_id`.
 
     Returns
     -------
     dict[str, Any]
-        The stored row's `id`, the answer, the sources it was given in `[S1]`
-        order, and the settings that produced it: `retrieval_mode`, `model`,
-        `prompt_variant`, `search_query`, `top_k` and `candidates`.
+        The stored row's `id`, the `conversation_id` it belongs to, the answer,
+        the sources it was given in `[S1]` order, and the settings that
+        produced it: `retrieval_mode`, `model`, `prompt_variant`,
+        `search_query`, `top_k` and `candidates`.
 
     Raises
     ------
@@ -70,12 +122,23 @@ async def ask(
         candidates=max(candidates, top_k),
         mode=RetrievalMode(chat_request.retrieval_mode),
     )
+    # None starts a new conversation, the client echoes this back next turn
+    conversation_id: UUID = chat_request.conversation_id or uuid4()
+
     # measures the whole pipeline, so it is comparable across retrieval modes
     started: float = perf_counter()
 
+    # read before the rewrite, which needs it to resolve "it" and "das" into
+    # whatever the previous answer was about
+    history: list[tuple[str, str]] = await conversation_history(
+        session=session,
+        conversation_id=conversation_id,
+        user_id=user_id,
+    )
+
     query: str = chat_request.question
     if chat_request.normalize_query:
-        query: str = await normalize_query(chat_request.question)
+        query: str = await normalize_query(chat_request.question, history)
 
     chunks: list[RetrievedChunk] = await search(
         session=session,
@@ -91,6 +154,7 @@ async def ask(
         chunks,
         chat_request.prompt_variant,
         chat_request.model,
+        history=history,
     )
     latency_ms = int((perf_counter() - started) * 1000)
 
@@ -104,6 +168,7 @@ async def ask(
 
     row = ChatAnswers(
         user_id=user_id,
+        conversation_id=conversation_id,
         question=chat_request.question,
         search_query=query,
         answer=answer,
@@ -121,6 +186,7 @@ async def ask(
 
     return {
         "id": row.id,
+        "conversation_id": conversation_id,
         "answer": answer,
         "retrieval_mode": cfg.mode,
         "model": model,

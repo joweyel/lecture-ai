@@ -29,11 +29,17 @@ system:
 # Runs before embedding. Its output goes to the search, while the question as
 # it was typed is what the model answers.
 rewrite: |
-  Convert the user's message into a short search query for a vector store.
-  Strip greetings, small talk, urgency and anything else not relevant to
-  retrieval. Keep technical terms, names, identifiers and formulas exactly as
-  written, and keep the language of the message. If the message is already a
-  search query, repeat it unchanged.
+  Convert the user's last message into a short search query for a vector
+  store. Strip greetings, small talk, urgency and anything else not relevant
+  to retrieval. Keep technical terms, names, identifiers and formulas exactly
+  as written, and keep the language of the message. If the message is already
+  a search query, repeat it unchanged.
+
+  Earlier messages of the conversation may come before it. Use them only to
+  resolve what the last message refers to: replace pronouns and anything left
+  out with the terms they stand for, so the query makes sense on its own to
+  someone who cannot see the conversation. Do not answer the earlier messages
+  and do not search for them.
 
   Your entire reply is the query itself. No preamble, no explanation, no
   quotation marks, no label, no trailing punctuation, no newline.

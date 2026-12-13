@@ -71,6 +71,7 @@ async def generate(
     chunks: Sequence[RetrievedChunk],
     prompt_variant: str = "permissive",
     model: str | None = None,
+    history: list[tuple[str, str]] | None = None,
 ) -> AIMessage:
     """Answer a question from the retrieved chunks.
 
@@ -85,6 +86,10 @@ async def generate(
         Which system prompt to use, one of `variants()`.
     model : str | None
         Which chat model answers. None falls back to `CHAT_MODEL`.
+    history : list[tuple[str, str]] | None
+        Earlier `(question, answer)` pairs of this conversation, oldest first.
+        None or empty is the first question of a conversation, and makes this
+        identical to a call with no conversation at all.
 
     Returns
     -------
@@ -99,8 +104,10 @@ async def generate(
         If the loaded prompt file has no such variant.
     """
     context: str = build_context(chunks) or "No sources were retrieved."
-    messages: list[BaseMessage] = [
-        SystemMessage(system_prompt(prompt_variant)),
-        HumanMessage(f"Sources:\n\n{context}\n\nQuestion: {question}"),
-    ]
+    messages: list[BaseMessage] = [SystemMessage(system_prompt(prompt_variant))]
+    # the earlier pairs go in without their sources: re-sending those chunks
+    # would grow the prompt by `top_k` blocks for every exchange
+    for previous_question, previous_answer in history or []:
+        messages += [HumanMessage(previous_question), AIMessage(previous_answer)]
+    messages.append(HumanMessage(f"Sources:\n\n{context}\n\nQuestion: {question}"))
     return await get_chat_model(model).ainvoke(messages)

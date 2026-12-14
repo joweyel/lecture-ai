@@ -116,6 +116,16 @@ CREATE TABLE "chunks" (
   )
 );
 
+-- One row per conversation of POST /chat. Holds the two things an answer row
+-- cannot: a title, written once when it starts, and ownership of the
+-- conversation as a whole. The questions and answers stay in "chat_answers".
+CREATE TABLE "conversations" (
+  "id" UUID PRIMARY KEY DEFAULT (gen_random_uuid()),
+  "user_id" UUID NOT NULL,
+  "title" TEXT NOT NULL,                       -- a model names it from the first question
+  "created_at" timestamptz NOT NULL DEFAULT (now())
+);
+
 -- One row per answer produced by POST /chat. Written, not read back: the model
 -- never sees it. It exists so every run records what produced it, which is what
 -- turns the prompt and model comparison into a query instead of a spreadsheet.
@@ -124,7 +134,7 @@ CREATE TABLE "chunks" (
 CREATE TABLE "chat_answers" (
   "id" UUID PRIMARY KEY DEFAULT (gen_random_uuid()),
   "user_id" UUID NOT NULL,
-  "conversation_id" UUID,                      -- unused for now, groups turns later
+  "conversation_id" UUID,                      -- nullable only for rows predating "conversations"
   "question" TEXT NOT NULL,
   "search_query" TEXT NOT NULL,                -- what retrieval saw, after the rewrite
   "answer" TEXT NOT NULL,
@@ -201,8 +211,16 @@ ADD FOREIGN KEY ("edition_id") REFERENCES "lecture_editions" ("id") ON DELETE CA
 ALTER TABLE "lecture_documents"
 ADD FOREIGN KEY ("document_id") REFERENCES "documents" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
 
+ALTER TABLE "conversations"
+ADD FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
+
 ALTER TABLE "chat_answers"
 ADD FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
+
+-- Deleting a conversation deletes its questions and answers, which is what
+-- DELETE /chat/conversations/{id} is for.
+ALTER TABLE "chat_answers"
+ADD FOREIGN KEY ("conversation_id") REFERENCES "conversations" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "chunks"
 ADD FOREIGN KEY ("document_id") REFERENCES "documents" ("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;

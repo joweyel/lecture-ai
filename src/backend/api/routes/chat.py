@@ -1,25 +1,82 @@
 from time import perf_counter
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 from langchain_core.messages import AIMessage
 from langchain_core.messages.ai import UsageMetadata
 from langsmith import traceable
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.dependencies import CurrentUserId
 from config import settings
 from db.session import SessionDep
 from models.chat import ChatAnswers
+from models.conversation import Conversations
 from retrieval.generate import generate
 from retrieval.prompts import variants
 from retrieval.rag import RetrievalMode, RetrievedChunk, SearchConfig, search
-from retrieval.rewrite import normalize_query
-from schemas.chat import ChatRequest
+from retrieval.rewrite import clarify_question, generate_title, normalize_query
+from schemas.chat import ChatRequest, ConversationInfo
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+async def get_or_create_conversation(
+    session: AsyncSession,
+    user_id: UUID,
+    conversation_id: UUID | None,
+    question: str,
+) -> UUID:
+    """Start a conversation, or confirm the caller owns the one they named.
+
+    Parameters
+    ----------
+    session: AsyncSession
+        The database session.
+    user_id: UUID
+        The ID of the current user.
+    conversation_id: UUID | None
+        The conversation to continue. None starts a new one.
+    question: str
+        The question being asked. A new conversation is titled from it, and an
+        existing one ignores it.
+
+    Returns
+    -------
+    UUID
+        The conversation this answer belongs to.
+
+    Raises
+    ------
+    HTTPException
+        404 if the conversation does not exist or belongs to somebody else.
+        One status for both, so the response does not say which.
+    """
+    if conversation_id is None:
+        conversation = Conversations(
+            user_id=user_id,
+            title=await generate_title(question),
+        )
+        session.add(conversation)
+        # The id comes from the server default, so it has to be fetched before
+        # the answer row can reference it.
+        await session.flush()
+        return conversation.id
+
+    owned: UUID | None = await session.scalar(
+        select(Conversations.id).where(
+            Conversations.id == conversation_id,
+            Conversations.user_id == user_id,
+        )
+    )
+    if owned is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No such conversation",
+        )
+    return owned
 
 
 async def conversation_history(
@@ -122,23 +179,33 @@ async def ask(
         candidates=max(candidates, top_k),
         mode=RetrievalMode(chat_request.retrieval_mode),
     )
-    # None starts a new conversation, the client echoes this back next turn
-    conversation_id: UUID = chat_request.conversation_id or uuid4()
+    # Titling a new conversation is one model call, kept outside the timer below
+    # so `latency_ms` stays comparable between a first question and a follow-up.
+    conversation_id: UUID = await get_or_create_conversation(
+        session=session,
+        user_id=user_id,
+        conversation_id=chat_request.conversation_id,
+        question=chat_request.question,
+    )
 
     # measures the whole pipeline, so it is comparable across retrieval modes
     started: float = perf_counter()
 
-    # read before the rewrite, which needs it to resolve "it" and "das" into
-    # whatever the previous answer was about
+    # Read before the clarification, which needs it to resolve "it" and "das"
+    # into whatever the previous answer was about.
     history: list[tuple[str, str]] = await conversation_history(
         session=session,
         conversation_id=conversation_id,
         user_id=user_id,
     )
 
+    # Two steps, in this order: the first makes the question standalone, the
+    # second turns a standalone question into a search query.
     query: str = chat_request.question
+    if history:
+        query = await clarify_question(query, history)
     if chat_request.normalize_query:
-        query: str = await normalize_query(chat_request.question, history)
+        query = await normalize_query(query)
 
     chunks: list[RetrievedChunk] = await search(
         session=session,
@@ -196,3 +263,81 @@ async def ask(
         "candidates": cfg.candidates,
         "sources": chunks,
     }
+
+
+@router.get("/conversations")
+async def list_conversations(
+    session: SessionDep,
+    user_id: CurrentUserId,
+) -> list[ConversationInfo]:
+    """List the caller's conversations, most recently used first.
+
+    Parameters
+    ----------
+    session: SessionDep
+        The database session.
+    user_id: CurrentUserId
+        The ID of the current user. Also the only scope: a conversation is
+        never visible to anybody else.
+
+    Returns
+    -------
+    list[ConversationInfo]
+        One entry per conversation, newest activity first. Empty if the user
+        has asked nothing yet.
+    """
+    rows = await session.execute(
+        select(
+            Conversations.id.label("conversation_id"),
+            Conversations.title,
+            func.count(ChatAnswers.id).label("questions"),
+            func.max(ChatAnswers.created_at).label("updated_at"),
+        )
+        .join(ChatAnswers, ChatAnswers.conversation_id == Conversations.id)
+        .where(Conversations.user_id == user_id)
+        .group_by(Conversations.id)
+        .order_by(func.max(ChatAnswers.created_at).desc())
+    )
+    return [ConversationInfo.model_validate(row) for row in rows.all()]
+
+
+@router.delete(
+    "/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def delete_conversation(
+    session: SessionDep,
+    user_id: CurrentUserId,
+    conversation_id: UUID,
+) -> None:
+    """Delete one conversation and every answer in it.
+
+    The answers go with it through the foreign key's cascade, so their stored
+    token counts and latency are gone too.
+
+    Parameters
+    ----------
+    session: SessionDep
+        The database session.
+    user_id: CurrentUserId
+        The ID of the current user.
+    conversation_id: UUID
+        Which conversation to delete.
+
+    Raises
+    ------
+    HTTPException
+        404 if it does not exist or belongs to somebody else. One status for
+        both, so the response does not say which.
+    """
+    result = await session.execute(
+        delete(Conversations).where(
+            Conversations.id == conversation_id,
+            Conversations.user_id == user_id,
+        )
+    )
+    if result.rowcount == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No such conversation",
+        )
+    await session.commit()

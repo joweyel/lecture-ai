@@ -15,7 +15,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 # TODO: integrate with the rest of `prompts.py`.
 @lru_cache
 def get_prompts(
-    required: tuple[str, ...] = ("system", "rewrite"),
+    required: tuple[str, ...] = ("system", "clarify", "rewrite", "title"),
 ) -> dict[str, Any]:
     """Load the prompt file named by `PROMPTS_FILE`, cached for the process.
 
@@ -24,7 +24,7 @@ def get_prompts(
 
     Parameters
     ----------
-    required : tuple[str, ...], default ("system", "rewrite")
+    required : tuple[str, ...], default ("system", "clarify", "rewrite", "title")
         The keys that must be present and non-empty in the loaded file. A
         tuple rather than a list because `lru_cache` hashes its arguments.
 
@@ -75,6 +75,17 @@ def system_prompt(variant: str) -> str:
     return get_prompts()["system"][variant]
 
 
+def clarify_prompt() -> str:
+    """The instruction that restates a follow-up as a standalone question.
+
+    Returns
+    -------
+    str
+        The prompt text.
+    """
+    return get_prompts()["clarify"]
+
+
 def rewrite_prompt() -> str:
     """The instruction that turns a question into a search query.
 
@@ -84,6 +95,17 @@ def rewrite_prompt() -> str:
         The prompt text.
     """
     return get_prompts()["rewrite"]
+
+
+def title_prompt() -> str:
+    """The instruction that names a conversation from its first question.
+
+    Returns
+    -------
+    str
+        The prompt text.
+    """
+    return get_prompts()["title"]
 
 
 def variants() -> list[str]:

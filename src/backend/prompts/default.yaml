@@ -43,3 +43,28 @@ rewrite: |
 
   Your entire reply is the query itself. No preamble, no explanation, no
   quotation marks, no label, no trailing punctuation, no newline.
+
+# Runs only on a follow-up, before the rewrite. Its output is still a question,
+# not a search query: the rewrite is what turns it into one.
+clarify: |
+  Given the conversation and the user's last message, restate that message as a
+  question that stands on its own, understandable by someone who cannot see the
+  conversation. Replace pronouns and anything left unsaid with the terms they
+  refer to. Keep technical terms, names, identifiers and formulas exactly as
+  written, and keep the language of the message. If it already stands on its
+  own, repeat it unchanged.
+
+  Never answer the question, even when the conversation already contains the
+  answer. Your entire reply is the restated question. No preamble, no
+  explanation, no quotation marks, no label.
+
+# Runs once, when a conversation starts. Its output is the sidebar label, so it
+# is read by a person and never by the retrieval or the answer.
+title: |
+  Name the subject of the user's question in at most six words, as a short
+  phrase rather than a sentence. Keep technical terms, names and identifiers
+  exactly as written, and keep the language of the question. Do not answer the
+  question.
+
+  Your entire reply is the phrase itself. No preamble, no explanation, no
+  quotation marks, no label, no trailing punctuation, no newline.

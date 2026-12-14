@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -80,3 +81,21 @@ class ChatResponse(GeneratedAnswer):
     retrieval_mode: str = Field(description="Which pipeline answered")
     model: str = Field(description="Which model wrote the answer")
     retrieved: int = Field(description="How many chunks the model was given")
+
+
+class ConversationInfo(BaseModel):
+    """One conversation, as the sidebar lists it.
+
+    The title is read from `conversations`. The question count and the
+    timestamp are counted from `chat_answers`, because both change with every
+    question while the title never does.
+    """
+
+    model_config = ConfigDict(
+        from_attributes=True,
+    )
+
+    conversation_id: UUID = Field(description="Send this back to continue it")
+    title: str = Field(description="A short phrase naming what it is about")
+    updated_at: datetime = Field(description="When its newest answer was stored")
+    questions: int = Field(ge=1, description="How many questions it holds")

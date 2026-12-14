@@ -88,6 +88,9 @@ class RetrievedChunk:
         1-based position in the keyword ranking, None if that ranker missed it.
         Both are kept so a fused result can still be explained once the order
         has changed.
+    rerank_score : float | None
+        Cross encoder score, None when no rerank ran. `score` keeps what the
+        first stage gave, so the two together show what the rerank moved.
     """
 
     chunk_id: UUID
@@ -99,6 +102,7 @@ class RetrievedChunk:
     score: float
     vector_rank: int | None = None
     text_rank: int | None = None
+    rerank_score: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,12 +120,15 @@ class SearchConfig:
         Which strategy answers.
     rrf_k : int
         The fusion damping constant, read only in `hybrid` mode.
+    rerank : bool
+        Whether a cross encoder rescores the candidates before `top_k`.
     """
 
     top_k: int = 10
     candidates: int = 20
     mode: RetrievalMode = RetrievalMode.DENSE
     rrf_k: int = 60
+    rerank: bool = False
 
 
 def _cosine_distance(query_vector: Embedding) -> ColumnElement[float]:
@@ -451,8 +458,9 @@ async def search(
     Returns
     -------
     list[RetrievedChunk]
-        At most `cfg.top_k` chunks, best first. Empty for `RetrievalMode.NONE`,
-        which is the no-retrieval baseline rather than a failure.
+        At most `cfg.top_k` chunks, best first. With `cfg.rerank` that order is
+        the cross encoder's. Empty for `RetrievalMode.NONE`, which is the
+        no-retrieval baseline rather than a failure.
 
     Raises
     ------
@@ -512,6 +520,12 @@ async def search(
                 edition_id=edition_id,
                 course_id=course_id,
             )
+    if cfg.rerank:
+        # Local, so this module and `rerank` do not import each other
+        from retrieval.rerank import rerank
+
+        results = await rerank(query, results)
+
     logger.info(f"search: {len(results)} candidates for {query!r}, keeping {cfg.top_k}")
 
     return results[: cfg.top_k]

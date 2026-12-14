@@ -62,6 +62,9 @@ class ChatAnswers(Base):
     model: Mapped[str] = mapped_column(Text, nullable=False)
     prompt_variant: Mapped[str] = mapped_column(Text, nullable=False)
     normalize_query: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    rerank: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)

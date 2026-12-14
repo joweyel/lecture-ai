@@ -39,6 +39,9 @@ class ChatRequest(BaseModel):
     candidates: int | None = Field(
         None, ge=1, le=200, description="How many rows the search ranks before top_k"
     )
+    rerank: bool = Field(
+        False, description="Rescore the candidates with a cross encoder before top_k"
+    )
     document_ids: list[UUID] | None = Field(
         None, description="Restrict retrieval to these documents. None searches all"
     )

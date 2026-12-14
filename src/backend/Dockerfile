@@ -16,6 +16,8 @@ ENV HF_HOME=/tmp/
 ENV TORCH_HOME=/tmp/
 ENV OMP_NUM_THREADS=4
 RUN docling-tools models download layout
+# Downloads model when building container (2.2 GB)
+RUN python -c "from sentence_transformers import CrossEncoder; CrossEncoder('BAAI/bge-reranker-v2-m3')"
 
 EXPOSE 5000
 CMD ["uvicorn", "main:app", \

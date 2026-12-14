@@ -178,6 +178,7 @@ async def ask(
         # `search` rejects candidates below top_k, so clamp rather than 500
         candidates=max(candidates, top_k),
         mode=RetrievalMode(chat_request.retrieval_mode),
+        rerank=chat_request.rerank,
     )
     # Titling a new conversation is one model call, kept outside the timer below
     # so `latency_ms` stays comparable between a first question and a follow-up.
@@ -232,6 +233,8 @@ async def ask(
     model: str = response.response_metadata.get(
         "model_name", chat_request.model or settings.CHAT_MODEL
     )
+    # `search` returns early for RetrievalMode.NONE, so no rerank ran there
+    reranked: bool = cfg.rerank and cfg.mode is not RetrievalMode.NONE
 
     row = ChatAnswers(
         user_id=user_id,
@@ -243,6 +246,7 @@ async def ask(
         model=model,
         prompt_variant=chat_request.prompt_variant,
         normalize_query=chat_request.normalize_query,
+        rerank=reranked,
         retrieved_chunk_ids=[chunk.chunk_id for chunk in chunks],
         input_tokens=usage.get("input_tokens"),
         output_tokens=usage.get("output_tokens"),

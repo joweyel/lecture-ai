@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     CHAT_MODEL: str = "gpt-4o-mini"
     CHAT_TEMPERATURE: float = 0.0
 
+    # Rescores the candidates before `top_k`
+    RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"  # base: half the size
+    RERANK_DEVICE: str | None = None  # None lets sentence-transformers choose
+
     # Prompts. Relative paths resolve against the backend root. Point this at
     # another file to run the eval against different wording.
     PROMPTS_FILE: Path = Path("prompts/default.yaml")

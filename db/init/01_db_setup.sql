@@ -144,6 +144,7 @@ CREATE TABLE "chat_answers" (
   "model" TEXT NOT NULL,
   "prompt_variant" TEXT NOT NULL,
   "normalize_query" BOOLEAN NOT NULL,          -- whether search_query was rewritten
+  "rerank" BOOLEAN NOT NULL DEFAULT FALSE,     -- whether a cross encoder reordered the chunks
   "input_tokens" INTEGER,
   "output_tokens" INTEGER,
   "latency_ms" INTEGER,

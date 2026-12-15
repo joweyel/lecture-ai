@@ -9,43 +9,28 @@ name the exact source in their own docstrings.
 import argparse
 import asyncio
 import logging
-import re
-import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from uuid import UUID
 
 from langsmith import traceable
-from rank_bm25 import BM25Okapi
-from snowballstemmer import stemmer
-from snowballstemmer.basestemmer import BaseStemmer
-from sqlalchemy import ColumnElement, Row, Select, Text, cast, func, select
+from sqlalchemy import ColumnElement, Row, Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from db.session import SessionLocal
 from ingestion.ingest import embed
-from ingestion.language import detect_language
 from models.chunk import Chunks, Embedding
 from models.document import Documents
-from models.enums import Lang, SourceType
+from models.enums import SourceType
 from models.lectures import LectureDocuments, LectureEditions
 
 logger = logging.getLogger(__name__)
 
 type ChunkSelect = Select[UUID, UUID, str, int, str, dict]
-type ChunkRow = Row[UUID, UUID, str, int, str, dict]
 # the same row with the ranking expression appended by a search
 type RankedChunkRow = Row[UUID, UUID, str, int, str, dict, float]
-
-# Map language codes to PostgreSQL text search configurations
-TS_CONFIG: dict[Lang, str] = {Lang.DE: "german", Lang.EN: "english"}
-# One per language, built once. `search_terms` picks one by language
-STEMMERS: dict[Lang, BaseStemmer] = {
-    Lang.DE: stemmer("german"),
-    Lang.EN: stemmer("english"),
-}
 
 
 class RetrievalMode(StrEnum):
@@ -134,67 +119,6 @@ class SearchConfig:
 def _cosine_distance(query_vector: Embedding) -> ColumnElement[float]:
     """The ranking expression: 0.0 identical, 2.0 opposite."""
     return Chunks.embedding.cosine_distance(query_vector)
-
-
-def _or_tsquery(query: str) -> ColumnElement[str]:
-    """Parse a question into a tsquery whose terms are ORed.
-
-    TODO: Deprecated -> to remove later
-
-    `plainto_tsquery` stems and drops stop words but ANDs every term, which is
-    too strict for a question: one unusual word and nothing matches. Parsing
-    once, swapping `&` for `|`, then re-parsing with the `simple` config gives
-    OR semantics without stemming the lexemes twice. `ts_rank_cd` still rewards
-    chunks matching more of the terms.
-
-    The first parse uses the configuration matching the query's language,
-    because `chunks.tsv` was generated per chunk with the German or English
-    configuration. A German question parsed as English yields lexemes that
-    cannot match German ones. The original is English only.
-
-    Adapted from `_or_tsquery` in hareshnarola101/rag-document-qa (MIT),
-    https://github.com/hareshnarola101/rag-document-qa/blob/0dcc7be/app/retrieval/hybrid.py#L18
-
-    Parameters
-    ----------
-    query : str
-        The question.
-
-    Returns
-    -------
-    ColumnElement[str]
-        A tsquery expression, for `@@` and `ts_rank_cd`.
-    """
-    config: str = TS_CONFIG.get(detect_language(query), "english")
-    plain = cast(func.plainto_tsquery(config, query), Text)
-    return func.to_tsquery("simple", func.replace(plain, " & ", " | "))
-
-
-def search_terms(text: str, lang: Lang | None = None) -> list[str]:
-    """Split text into the stemmed terms BM25 matches on.
-
-    `rank_bm25` compares terms with `==` and preprocesses nothing, so the
-    corpus and the question must pass through this same function. NFKC also
-    folds the ligatures PDF
-    extraction leaves behind, so `eﬃcient` matches `efficient`.
-
-    Parameters
-    ----------
-    text : str
-        A question, or a chunk's content.
-    lang : Lang | None
-        Which stemmer to use. None detects it from the text.
-
-    Returns
-    -------
-    list[str]
-        Casefolded, NFKC normalized, stemmed terms, in order, with repeats.
-    """
-    language: Lang = lang or detect_language(text)
-    composed: str = unicodedata.normalize("NFKC", text).casefold()
-    snowball: BaseStemmer = STEMMERS.get(language, STEMMERS[Lang.EN])
-    words: list[str] = re.findall(r"\w+", composed)
-    return snowball.stemWords(words)
 
 
 def _scoped_query(
@@ -287,9 +211,12 @@ async def keyword_search(
     """Chunks matching the question's terms, ranked by BM25.
 
     Matches terms exactly, so it retrieves rare identifiers that dense search
-    ranks poorly. Scoring is done in Python over the chunks in scope, because
-    Postgres has no BM25 function and `ts_rank_cd` does not weight a term by
-    how rare it is.
+    ranks poorly. BM25 weights a term by how rare it is, which is what makes
+    "reciprocal" count for more than "rank".
+
+    Postgres does the matching and the ranking, through `pg_search`'s
+    `chunks_bm25_idx`. The index holds the term statistics BM25 needs and
+    maintains them on every write, so nothing is computed per request.
 
     Parameters
     ----------
@@ -317,38 +244,31 @@ async def keyword_search(
         Best first, at most `cfg.candidates` long. `score` is a BM25 value,
         not comparable with a cosine similarity, so fusion uses positions.
     """
-    stmt = _scoped_query(user_id, document_ids, source_types, edition_id, course_id)
-    chunk_rows: Sequence[ChunkRow] = (await session.execute(stmt)).all()
-    if not chunk_rows:
-        return []
-
-    # One stemmer for both sides, taken from the question: a chunk stemmed
-    # differently from the query can never match, BM25 compares terms with ==
-    lang: Lang | None = detect_language(query)
-    index = BM25Okapi([search_terms(row.content, lang) for row in chunk_rows])
-    scores = index.get_scores(search_terms(query, lang))
-    # Drop the chunks sharing no term with the question, which is most of them
-    scored = (
-        (row, float(score))
-        for row, score in zip(chunk_rows, scores, strict=True)
-        if score > 0.0
+    # `paradedb.match`, not the bare `@@@` string form: that one parses Tantivy
+    # syntax, so a question containing a colon is read as `field:term` and errors
+    match: ColumnElement[bool] = func.paradedb.match("content", query)
+    relevance: ColumnElement[float] = func.paradedb.score(Chunks.id)
+    stmt = (
+        _scoped_query(user_id, document_ids, source_types, edition_id, course_id)
+        # labelled, otherwise the column has no key and `row.relevance` fails
+        .add_columns(relevance.label("relevance"))
+        .where(Chunks.id.op("@@@")(match))
+        .order_by(relevance.desc())
+        .limit(cfg.candidates)
     )
-    # best first, cut to the candidate budget
-    ranked_chunk_rows: list[tuple[ChunkRow, float]] = sorted(
-        scored, key=lambda pair: pair[1], reverse=True
-    )[: cfg.candidates]
+    chunk_rows: Sequence[RankedChunkRow] = (await session.execute(stmt)).all()
 
     retrieved_chunks: list[RetrievedChunk] = []
-    for position, (row, score) in enumerate(ranked_chunk_rows, start=1):
+    for position, chunk_row in enumerate(chunk_rows, start=1):
         retrieved_chunks.append(
             RetrievedChunk(
-                chunk_id=row.id,
-                document_id=row.document_id,
-                document_title=row.title,
-                chunk_index=row.chunk_index,
-                content=row.content,
-                pages=list(row.meta_data.get("pages", [])),
-                score=score,
+                chunk_id=chunk_row.id,
+                document_id=chunk_row.document_id,
+                document_title=chunk_row.title,
+                chunk_index=chunk_row.chunk_index,
+                content=chunk_row.content,
+                pages=list(chunk_row.meta_data.get("pages", [])),
+                score=float(chunk_row.relevance),
                 text_rank=position,
             )
         )
@@ -466,10 +386,8 @@ async def search(
     ------
     ValueError
         If `cfg.candidates` is smaller than `cfg.top_k`, which would return
-        fewer chunks than were asked for.
-    NotImplementedError
-        For a mode that has no implementation yet, so a typo in a request is
-        never mistaken for a retrieval quality problem.
+        fewer chunks than were asked for, or for `RetrievalMode.AGENTIC`,
+        which `run_agent` answers instead.
     """
     cfg = cfg or SearchConfig()
     if cfg.candidates < cfg.top_k:
@@ -479,7 +397,9 @@ async def search(
     if cfg.mode is RetrievalMode.NONE:
         return []
     if cfg.mode is RetrievalMode.AGENTIC:
-        raise NotImplementedError(f"retrieval mode {cfg.mode} is not built yet")
+        # `run_agent` drives this mode and calls back in with `hybrid`, so
+        # reaching here means something bypassed it
+        raise ValueError(f"{cfg.mode} is answered by run_agent, not by search")
 
     results: list[RetrievedChunk]
     match cfg.mode:

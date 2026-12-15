@@ -52,7 +52,10 @@ services:
         restart: true
       # - frontend
   db:
-    image: pgvector/pgvector:pg18
+    # ParadeDB: Postgres 18 with pg_search for BM25, pgvector included
+    image: paradedb/paradedb:0.28.0-pg18
+    # `pg_search` requires this
+    command: ["postgres", "-c", "shared_preload_libraries=pg_search"]
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}

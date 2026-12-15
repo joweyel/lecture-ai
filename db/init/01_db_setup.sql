@@ -1,4 +1,6 @@
 CREATE EXTENSION IF NOT EXISTS vector;
+-- BM25 for keyword search. Needs shared_preload_libraries, set in compose
+CREATE EXTENSION IF NOT EXISTS pg_search;
 
 CREATE TYPE "source_type" AS ENUM(
   'slides',
@@ -145,6 +147,7 @@ CREATE TABLE "chat_answers" (
   "prompt_variant" TEXT NOT NULL,
   "normalize_query" BOOLEAN NOT NULL,          -- whether search_query was rewritten
   "rerank" BOOLEAN NOT NULL DEFAULT FALSE,     -- whether a cross encoder reordered the chunks
+  "steps" JSONB,                               -- the agent's tool calls and results, null in every other mode
   "input_tokens" INTEGER,
   "output_tokens" INTEGER,
   "latency_ms" INTEGER,
@@ -174,6 +177,8 @@ CREATE INDEX "chunks_document_idx" ON "chunks" ("document_id");
 CREATE UNIQUE INDEX "chunks_document_chunk_index_idx" ON "chunks" ("document_id", "chunk_index");
 
 CREATE INDEX "chunks_tsv_idx" ON "chunks" USING GIN ("tsv");
+-- Holds the term statistics BM25 needs and updates them on every write
+CREATE INDEX "chunks_bm25_idx" ON "chunks" USING bm25 ("id", "content");
 
 COMMENT ON COLUMN "documents"."content_hash" IS 'Avoids reinserting identical documents';
 

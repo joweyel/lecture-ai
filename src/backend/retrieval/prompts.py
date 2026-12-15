@@ -11,11 +11,13 @@ logger = logging.getLogger(__name__)
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
+# Every key a prompt file must define. A tuple because `lru_cache` hashes it
+REQUIRED_KEYS: tuple[str, ...] = ("system", "clarify", "rewrite", "title", "agent")
 
-# TODO: integrate with the rest of `prompts.py`.
+
 @lru_cache
 def get_prompts(
-    required: tuple[str, ...] = ("system", "clarify", "rewrite", "title"),
+    required: tuple[str, ...] = REQUIRED_KEYS,
 ) -> dict[str, Any]:
     """Load the prompt file named by `PROMPTS_FILE`, cached for the process.
 
@@ -24,9 +26,8 @@ def get_prompts(
 
     Parameters
     ----------
-    required : tuple[str, ...], default ("system", "clarify", "rewrite", "title")
-        The keys that must be present and non-empty in the loaded file. A
-        tuple rather than a list because `lru_cache` hashes its arguments.
+    required : tuple[str, ...], default `REQUIRED_KEYS`
+        The keys that must be present and non-empty in the loaded file.
 
     Returns
     -------
@@ -108,6 +109,17 @@ def title_prompt() -> str:
     return get_prompts()["title"]
 
 
+def agent_prompt() -> str:
+    """The system prompt for the agentic mode, which holds a search tool.
+
+    Returns
+    -------
+    str
+        The prompt text.
+    """
+    return get_prompts()["agent"]
+
+
 def variants() -> list[str]:
     """List the variant names `prompt_variant` may be set to.
 
@@ -120,11 +132,11 @@ def variants() -> list[str]:
 
 
 def main() -> None:
+    """Print the loaded prompt file, to check what a `PROMPTS_FILE` resolves to."""
     # Dummy DATABASE_URL to satisfy config validation when testing this module
     os.environ.setdefault("DATABASE_URL", "unused")
     from config import settings
 
-    """Print the loaded prompt file, to check what a `PROMPTS_FILE` resolves to."""
     parser = argparse.ArgumentParser(description="Show the loaded prompts.")
     parser.add_argument(
         "variant",

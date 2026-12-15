@@ -65,6 +65,11 @@ class ChatAnswers(Base):
     rerank: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # The agent's tool calls and their results, serialized. Null in every
+    # other mode, where there is nothing between the question and the answer.
+    # `none_as_null` so that None is SQL NULL: the default writes JSON null,
+    # which `IS NULL` does not match and `jsonb_array_length` raises on
+    steps: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)

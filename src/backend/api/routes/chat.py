@@ -16,12 +16,14 @@ from models.chat import ChatAnswers
 from models.chunk import Chunks
 from models.conversation import Conversations
 from models.document import Documents
+from retrieval.agent import AgentRun, run_agent
 from retrieval.generate import generate
 from retrieval.prompts import variants
-from retrieval.rag import RetrievalMode, RetrievedChunk, SearchConfig, search
+from retrieval.rag import RetrievalMode, SearchConfig, search
 from retrieval.rewrite import clarify_question, generate_title, normalize_query
 from schemas.chat import (
     ChatRequest,
+    ChatResponse,
     ConversationInfo,
     ConversationSource,
     ConversationTurn,
@@ -133,7 +135,7 @@ async def conversation_history(
     return history[::-1]
 
 
-@router.post("")
+@router.post("", response_model=ChatResponse)
 @traceable
 async def ask(
     session: SessionDep,
@@ -207,39 +209,71 @@ async def ask(
         user_id=user_id,
     )
 
-    # Two steps, in this order: the first makes the question standalone, the
-    # second turns a standalone question into a search query.
     query: str = chat_request.question
-    if history:
-        query = await clarify_question(query, history)
-    if chat_request.normalize_query:
-        query = await normalize_query(query)
+    # Only the agent has anything between the question and the answer
+    steps: list[dict[str, Any]] | None = None
+    # What the request asked for, which the agentic branch overrides below
+    prompt_variant: str = chat_request.prompt_variant
+    normalized: bool = chat_request.normalize_query
 
-    chunks: list[RetrievedChunk] = await search(
-        session=session,
-        user_id=user_id,
-        query=query,
-        cfg=cfg,
-        document_ids=chat_request.document_ids,
-        edition_id=chat_request.edition_id,
-        course_id=chat_request.course_id,
-    )
-    response: AIMessage = await generate(
-        chat_request.question,
-        chunks,
-        chat_request.prompt_variant,
-        chat_request.model,
-        history=history,
-    )
+    if cfg.mode is RetrievalMode.AGENTIC:
+        # The agent has its own prompt and picks its own search terms
+        prompt_variant = "agent"
+        normalized = False
+        run: AgentRun = await run_agent(
+            session=session,
+            user_id=user_id,
+            question=chat_request.question,
+            cfg=cfg,
+            document_ids=chat_request.document_ids,
+            edition_id=chat_request.edition_id,
+            course_id=chat_request.course_id,
+            history=history,
+            model=chat_request.model,
+        )
+        steps = run.steps
+        # `search_query` is NOT NULL, and a greeting is answered without
+        # searching at all, so the question stands in for the missing queries
+        query = "; ".join(run.queries) or chat_request.question
+        answer = run.answer
+        chunks = run.chunks
+        model = run.model
+        input_tokens = run.input_tokens
+        output_tokens = run.output_tokens
+
+    else:
+        if history:
+            query = await clarify_question(query, history)
+        if chat_request.normalize_query:
+            query = await normalize_query(query)
+
+        chunks = await search(
+            session=session,
+            user_id=user_id,
+            query=query,
+            cfg=cfg,
+            document_ids=chat_request.document_ids,
+            edition_id=chat_request.edition_id,
+            course_id=chat_request.course_id,
+        )
+        response: AIMessage = await generate(
+            chat_request.question,
+            chunks,
+            chat_request.prompt_variant,
+            chat_request.model,
+            history=history,
+        )
+        answer = str(response.content)
+        # normalized across providers, unlike `response_metadata["token_usage"]`
+        usage: UsageMetadata | dict[str, int] = response.usage_metadata or {}
+        input_tokens = usage.get("input_tokens")
+        output_tokens = usage.get("output_tokens")
+        # what answered, not what was asked for: `gpt-4o-mini-2024-07-18`
+        model = response.response_metadata.get(
+            "model_name", chat_request.model or settings.CHAT_MODEL
+        )
+
     latency_ms = int((perf_counter() - started) * 1000)
-
-    answer: str = str(response.content)
-    # normalized across providers, unlike `response_metadata["token_usage"]`
-    usage: UsageMetadata | dict[str, int] = response.usage_metadata or {}
-    # what answered, not what was asked for: `gpt-4o-mini-2024-07-18`
-    model: str = response.response_metadata.get(
-        "model_name", chat_request.model or settings.CHAT_MODEL
-    )
     # `search` returns early for RetrievalMode.NONE, so no rerank ran there
     reranked: bool = cfg.rerank and cfg.mode is not RetrievalMode.NONE
 
@@ -251,12 +285,13 @@ async def ask(
         answer=answer,
         retrieval_mode=cfg.mode,
         model=model,
-        prompt_variant=chat_request.prompt_variant,
-        normalize_query=chat_request.normalize_query,
+        prompt_variant=prompt_variant,
+        normalize_query=normalized,
         rerank=reranked,
         retrieved_chunk_ids=[chunk.chunk_id for chunk in chunks],
-        input_tokens=usage.get("input_tokens"),
-        output_tokens=usage.get("output_tokens"),
+        steps=steps,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
         latency_ms=latency_ms,
     )
     session.add(row)
@@ -268,7 +303,7 @@ async def ask(
         "answer": answer,
         "retrieval_mode": cfg.mode,
         "model": model,
-        "prompt_variant": chat_request.prompt_variant,
+        "prompt_variant": prompt_variant,
         "search_query": query,
         "top_k": cfg.top_k,
         "candidates": cfg.candidates,

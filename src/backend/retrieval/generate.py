@@ -43,13 +43,16 @@ def get_chat_model(model: str | None = None) -> ChatOpenAI:
     )
 
 
-def build_context(chunks: Sequence[RetrievedChunk]) -> str:
+def build_context(chunks: Sequence[RetrievedChunk], start: int = 1) -> str:
     """Render retrieved chunks as numbered sources for the prompt.
 
     Parameters
     ----------
     chunks : Sequence[RetrievedChunk]
         The retrieved chunks, best first.
+    start : int, default 1
+        Which number to label from. The agent passes how many sources it has
+        already handed out, so a second search does not reuse `[S1]`.
 
     Returns
     -------
@@ -58,7 +61,7 @@ def build_context(chunks: Sequence[RetrievedChunk]) -> str:
         positional and only valid for the request that built it.
     """
     blocks: list[str] = []
-    for position, chunk in enumerate(chunks, start=1):
+    for position, chunk in enumerate(chunks, start=start):
         pages = ", ".join(str(page) for page in chunk.pages) or "?"
         blocks.append(
             f"[S{position}] {chunk.document_title}, p. {pages}\n{chunk.content}"

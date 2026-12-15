@@ -21,8 +21,10 @@ class ChatRequest(BaseModel):
             "answer. None starts a new one"
         ),
     )
-    retrieval_mode: Literal["none", "dense", "keyword", "hybrid"] = Field(
-        "dense", description="`none` skips retrieval and is the baseline"
+    retrieval_mode: Literal["none", "dense", "keyword", "hybrid", "agentic"] = Field(
+        "dense",
+        description="`none` skips retrieval and is the baseline. `agentic` "
+        "lets the model decide whether and how often to search",
     )
     model: str | None = Field(
         None, description="Overrides the configured chat model for this request"
@@ -51,39 +53,6 @@ class ChatRequest(BaseModel):
     course_id: UUID | None = Field(
         None, description="Restrict retrieval to every edition of one course"
     )
-
-
-class Citation(BaseModel):
-    """One page of one chunk, as support for part of an answer."""
-
-    model_config = ConfigDict(
-        from_attributes=True,
-    )
-
-    chunk_id: UUID = Field(description="The chunk the claim came from")
-    page: int = Field(ge=1, description="Page in the source document")
-
-
-class GeneratedAnswer(BaseModel):
-    """The shape the model must return.
-
-    Handed to `with_structured_output`, so citing becomes a schema the model
-    has to satisfy instead of an instruction it may ignore.
-    """
-
-    answer: str = Field(description="The answer, in the language of the question")
-    citations: list[Citation] = Field(
-        default_factory=list, description="Sources supporting the answer"
-    )
-
-
-class ChatResponse(GeneratedAnswer):
-    """What the API returns: the generated answer plus what produced it."""
-
-    id: UUID = Field(description="The stored `chat_answers` row")
-    retrieval_mode: str = Field(description="Which pipeline answered")
-    model: str = Field(description="Which model wrote the answer")
-    retrieved: int = Field(description="How many chunks the model was given")
 
 
 class ConversationInfo(BaseModel):
@@ -120,6 +89,55 @@ class ConversationSource(BaseModel):
     chunk_index: int = Field(description="Its position in that document")
     pages: list[int] = Field(description="The pages it covers")
     content: str = Field(description="The chunk text, as the model saw it")
+
+
+class SearchSource(ConversationSource):
+    """One chunk a fresh search returned, with how it got there.
+
+    The ranks say which half of a hybrid search found it: a chunk with only
+    `text_rank` was missed by dense search entirely, which is the case BM25
+    exists for.
+    """
+
+    document_id: UUID = Field(description="The document it came from")
+    score: float = Field(
+        description="The ranking score, per mode and not comparable across them"
+    )
+    vector_rank: int | None = Field(
+        None, description="Its position in the dense results"
+    )
+    text_rank: int | None = Field(None, description="Its position in the BM25 results")
+    rerank_score: float | None = Field(
+        None, description="The cross encoder's score, null without rerank"
+    )
+
+
+class ChatResponse(BaseModel):
+    """What `POST /chat` returns: the answer, and what produced it.
+
+    The settings come back because the caller may not have set them: the
+    defaults live on the server, and the eval reads them off the response
+    rather than assuming what it asked for.
+    """
+
+    id: UUID = Field(description="The stored `chat_answers` row")
+    conversation_id: UUID = Field(description="Send this back to continue the thread")
+    answer: str = Field(description="The answer, in the language of the question")
+    retrieval_mode: str = Field(description="Which pipeline answered")
+    model: str = Field(description="Which model wrote the answer")
+    prompt_variant: str = Field(
+        description="Which system prompt was used. `agent` in agentic mode, "
+        "which is not a value a request may set"
+    )
+    search_query: str = Field(
+        description="What was searched for, after any rewrite. The agent's "
+        "queries joined with a semicolon"
+    )
+    top_k: int = Field(description="How many sources the model was given")
+    candidates: int = Field(description="How many were retrieved before `top_k`")
+    sources: list[SearchSource] = Field(
+        description="The sources, in the order their `[S1]` labels used"
+    )
 
 
 class ConversationTurn(BaseModel):

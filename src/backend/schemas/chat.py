@@ -102,3 +102,37 @@ class ConversationInfo(BaseModel):
     title: str = Field(description="A short phrase naming what it is about")
     updated_at: datetime = Field(description="When its newest answer was stored")
     questions: int = Field(ge=1, description="How many questions it holds")
+
+
+class ConversationSource(BaseModel):
+    """One chunk an answer was given, read back from its stored id.
+
+    Thinner than what `/chat` returns: the scores belonged to the search that
+    ran then and are not stored per chunk, so they cannot be shown again.
+    """
+
+    model_config = ConfigDict(
+        from_attributes=True,
+    )
+
+    chunk_id: UUID = Field(description="Which chunk this was")
+    document_title: str = Field(description="The document it came from")
+    chunk_index: int = Field(description="Its position in that document")
+    pages: list[int] = Field(description="The pages it covers")
+    content: str = Field(description="The chunk text, as the model saw it")
+
+
+class ConversationTurn(BaseModel):
+    """One question and the answer it got, for repainting a conversation."""
+
+    model_config = ConfigDict(
+        from_attributes=True,
+    )
+
+    question: str = Field(description="What was asked, before any rewrite")
+    answer: str = Field(description="What the model replied")
+    created_at: datetime = Field(description="When the answer was stored")
+    sources: list[ConversationSource] = Field(
+        description="What the answer cites, in the order the labels used. "
+        "A chunk deleted since, by a re-ingest, drops out"
+    )

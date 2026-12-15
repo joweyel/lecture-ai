@@ -13,12 +13,19 @@ from api.dependencies import CurrentUserId
 from config import settings
 from db.session import SessionDep
 from models.chat import ChatAnswers
+from models.chunk import Chunks
 from models.conversation import Conversations
+from models.document import Documents
 from retrieval.generate import generate
 from retrieval.prompts import variants
 from retrieval.rag import RetrievalMode, RetrievedChunk, SearchConfig, search
 from retrieval.rewrite import clarify_question, generate_title, normalize_query
-from schemas.chat import ChatRequest, ConversationInfo
+from schemas.chat import (
+    ChatRequest,
+    ConversationInfo,
+    ConversationSource,
+    ConversationTurn,
+)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -303,6 +310,99 @@ async def list_conversations(
         .order_by(func.max(ChatAnswers.created_at).desc())
     )
     return [ConversationInfo.model_validate(row) for row in rows.all()]
+
+
+@router.get("/conversations/{conversation_id}")
+async def read_conversation(
+    session: SessionDep,
+    user_id: CurrentUserId,
+    conversation_id: UUID,
+) -> list[ConversationTurn]:
+    """Read one conversation's questions and answers, oldest first.
+
+    Parameters
+    ----------
+    session: SessionDep
+        The database session.
+    user_id: CurrentUserId
+        The ID of the current user. Scoped on, so a guessed id reads nothing.
+    conversation_id: UUID
+        Which conversation to read.
+
+    Returns
+    -------
+    list[ConversationTurn]
+        Every turn, oldest first, so a client can repaint the chat in order,
+        each carrying the chunks its answer was given.
+
+    Raises
+    ------
+    HTTPException
+        404 if the conversation does not exist or belongs to somebody else.
+    """
+    rows = await session.execute(
+        select(
+            ChatAnswers.question,
+            ChatAnswers.answer,
+            ChatAnswers.created_at,
+            ChatAnswers.retrieved_chunk_ids,
+        )
+        .where(
+            ChatAnswers.conversation_id == conversation_id,
+            ChatAnswers.user_id == user_id,
+        )
+        .order_by(ChatAnswers.created_at)
+    )
+    answers = rows.all()
+    if not answers:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No such conversation",
+        )
+
+    # One query for the whole conversation, not one per turn
+    wanted: set[UUID] = {
+        chunk_id for answer in answers for chunk_id in answer.retrieved_chunk_ids
+    }
+    by_id: dict[UUID, ConversationSource] = {}
+    if wanted:
+        chunk_rows = await session.execute(
+            select(
+                Chunks.id,
+                Documents.title,
+                Chunks.chunk_index,
+                Chunks.content,
+                Chunks.meta_data,
+            )
+            .join(Documents, Chunks.document_id == Documents.id)
+            .where(Chunks.id.in_(wanted), Documents.user_id == user_id)
+        )
+        by_id = {
+            row.id: ConversationSource(
+                chunk_id=row.id,
+                document_title=row.title,
+                chunk_index=row.chunk_index,
+                content=row.content,
+                pages=list(row.meta_data.get("pages", [])),
+            )
+            for row in chunk_rows
+        }
+
+    return [
+        ConversationTurn(
+            question=answer.question,
+            answer=answer.answer,
+            created_at=answer.created_at,
+            # Order is the labelling: `[S1]` is the first id stored. A chunk a
+            # re-ingest replaced is simply absent
+            sources=[
+                by_id[chunk_id]
+                for chunk_id in answer.retrieved_chunk_ids
+                if chunk_id in by_id
+            ],
+        )
+        for answer in answers
+    ]
 
 
 @router.delete(

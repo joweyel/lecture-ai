@@ -15,6 +15,9 @@ system:
     If the sources do not contain the answer, say so plainly and do not fall
     back on your own knowledge. Answer in the language of the question.
 
+    Write mathematics as LaTeX, between single dollar signs inline and double
+    dollar signs on their own line for a displayed formula.
+
   # Allows a partial answer and makes it name the gap, so a source that
   # mentions a topic without defining it is still usable.
   permissive: |
@@ -25,6 +28,9 @@ system:
     support and name what is missing. Refuse only when nothing in the sources
     is relevant. Never fall back on your own knowledge. Answer in the language
     of the question.
+
+    Write mathematics as LaTeX, between single dollar signs inline and double
+    dollar signs on their own line for a displayed formula.
 
 # Runs before embedding. Its output goes to the search, while the question as
 # it was typed is what the model answers.

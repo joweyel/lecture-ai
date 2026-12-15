@@ -4,6 +4,7 @@ Talks to the backend over HTTP only, so it never needs database credentials.
 """
 
 import os
+import re
 from datetime import date
 
 import requests
@@ -435,12 +436,13 @@ titles: dict[str | None, str] = {None: "New conversation"} | {
 }
 
 current: str | None = st.session_state["conversation_id"]
+# No `key`: with one, Streamlit keeps the widget's value and ignores `index`,
+# so the picker could not follow the conversation the backend just created
 chosen: str | None = st.sidebar.selectbox(
     "Conversation",
     list(titles),
     index=list(titles).index(current) if current in titles else 0,
     format_func=lambda chat_id: titles[chat_id],
-    key="conversation_picker",
 )
 
 if chosen != current:
@@ -468,7 +470,7 @@ if chosen != current:
 # Deleting cascades to every answer in the conversation, so it takes two
 # deliberate actions rather than one click
 confirmed: bool = st.sidebar.checkbox(
-    "Allow deleting", value=False, disabled=chosen is None, key="confirm_delete"
+    "Allow deleting", value=False, disabled=chosen is None
 )
 if st.sidebar.button(
     "Delete this conversation",
@@ -478,7 +480,6 @@ if st.sidebar.button(
     api("DELETE", f"/chat/conversations/{chosen}")
     st.session_state["messages"] = []
     st.session_state["conversation_id"] = None
-    st.session_state["confirm_delete"] = False
     st.rerun()
 
 with st.sidebar.expander("Retrieval", expanded=False):
@@ -540,6 +541,36 @@ with st.sidebar.expander("Retrieval", expanded=False):
 st.title("Lecture mentor")
 
 
+# Streamlit renders maths between `$` and `$$` and has no setting for the
+# LaTeX pairs models write: https://github.com/streamlit/streamlit/issues/9272
+# The two substitutions follow huggingface.co/spaces/Intel/hebrew-math-tutor,
+# src/streamlit_app.py.
+def as_streamlit_latex(answer: str) -> str:
+    """Rewrite LaTeX math delimiters into the ones Streamlit renders.
+
+    Code is left alone, so a fenced block holding either pair stays as it was
+    typed.
+
+    Parameters
+    ----------
+    answer : str
+        The answer as the model wrote it.
+
+    Returns
+    -------
+    str
+        The same text, with inline maths in `$` and displayed maths in `$$`.
+    """
+    parts: list[str] = answer.split("```")
+    for position, part in enumerate(parts):
+        if position % 2:  # Inside a fence
+            continue
+        part = re.sub(r"\\\[(.+?)\\\]", r"$$\1$$", part, flags=re.DOTALL)
+        parts[position] = re.sub(r"\\\((.+?)\\\)", r"$\1$", part, flags=re.DOTALL)
+
+    return "```".join(parts)
+
+
 def render_sources(sources: list[dict], key: str) -> None:
     """Show the sources the model was given, one at a time behind a picker.
 
@@ -588,7 +619,7 @@ st.session_state.setdefault("messages", [])
 
 for position, message in enumerate(st.session_state["messages"]):
     with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+        st.markdown(as_streamlit_latex(message["content"]))
         render_sources(message.get("sources", []), key=str(position))
 
 question = st.chat_input("Ask about your lecture material")
@@ -628,7 +659,7 @@ if question:
                 if response.status_code == 404:
                     st.session_state["conversation_id"] = None
                 answer = f"{response.status_code}: {response.text}"
-        st.markdown(answer)
+        st.markdown(as_streamlit_latex(answer))
         # The index this answer is about to take, so the picker survives the
         # rerun that repaints it from the history
         render_sources(sources, key=str(len(st.session_state["messages"])))

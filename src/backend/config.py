@@ -32,7 +32,10 @@ class Settings(BaseSettings):
 
     # Rescores the candidates before `top_k`
     RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"  # base: half the size
-    RERANK_DEVICE: str | None = None  # None lets sentence-transformers choose
+    RERANK_DEVICE: str | None = None  # None picks cuda if available
+    # Load the models at startup rather than on the first question. Off by
+    # default: under `--reload` every code change would pay the load again
+    WARM_MODELS: bool = False
 
     # Prompts. Relative paths resolve against the backend root. Point this at
     # another file to run the eval against different wording.

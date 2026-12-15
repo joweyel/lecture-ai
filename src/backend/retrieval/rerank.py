@@ -7,12 +7,36 @@ import logging
 from dataclasses import replace
 from functools import lru_cache
 
+import torch
 from sentence_transformers import CrossEncoder
 
 from config import settings
 from retrieval.rag import RetrievedChunk
 
 logger = logging.getLogger(__name__)
+
+
+def resolve_device(wanted: str | None = None) -> str:
+    """Pick a torch device, falling back to the cpu when there is no gpu.
+
+    Parameters
+    ----------
+    wanted : str | None
+        The requested device. None picks what is available, anything other
+        than `cuda` is passed through as given.
+
+    Returns
+    -------
+    str
+        `cuda` or `cpu`, or `wanted` when it is neither.
+    """
+    available: str = "cuda" if torch.cuda.is_available() else "cpu"
+    if wanted is None:
+        return available
+    if wanted.startswith("cuda") and available == "cpu":
+        logger.warning("resolve_device: cuda requested but unavailable, using cpu")
+        return "cpu"
+    return wanted
 
 
 @lru_cache
@@ -33,8 +57,12 @@ def get_reranker(model: str | None = None) -> CrossEncoder:
         The requested cross encoder. The first call loads it.
     """
     name: str = model or settings.RERANK_MODEL
-    logger.info(f"get_reranker: building {name}")
-    return CrossEncoder(name, device=settings.RERANK_DEVICE)
+    device: str = resolve_device(settings.RERANK_DEVICE)
+    # Half precision on a GPU: half the weights to load and faster scoring, for
+    # a relevance score whose lost digits do not change the order
+    dtype: str = "float16" if device.startswith("cuda") else "float32"
+    logger.info(f"get_reranker: building {name} on {device} in {dtype}")
+    return CrossEncoder(name, device=device, model_kwargs={"torch_dtype": dtype})
 
 
 async def rerank(

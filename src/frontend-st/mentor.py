@@ -422,6 +422,65 @@ else:
 
 st.sidebar.divider()
 
+# None starts a new conversation, and the backend answers with the id it used
+st.session_state.setdefault("conversation_id", None)
+
+conversations = get_list("/chat/conversations")
+# None is the first entry, so picking it starts a new conversation
+titles: dict[str | None, str] = {None: "New conversation"} | {
+    conversation["conversation_id"]: (
+        f"{conversation['title']} ({conversation['questions']})"
+    )
+    for conversation in conversations
+}
+
+current: str | None = st.session_state["conversation_id"]
+chosen: str | None = st.sidebar.selectbox(
+    "Conversation",
+    list(titles),
+    index=list(titles).index(current) if current in titles else 0,
+    format_func=lambda chat_id: titles[chat_id],
+    key="conversation_picker",
+)
+
+if chosen != current:
+    # Deliberately no `st.rerun()` here. A rerun inside this run would happen
+    # before the delete button below is evaluated, so its click would survive
+    # into the next run and delete whatever was opened in the meantime
+    st.session_state["messages"] = (
+        [
+            message
+            for turn in get_list(f"/chat/conversations/{chosen}")
+            for message in (
+                {"role": "user", "content": turn["question"]},
+                {
+                    "role": "assistant",
+                    "content": turn["answer"],
+                    "sources": turn["sources"],
+                },
+            )
+        ]
+        if chosen
+        else []
+    )
+    st.session_state["conversation_id"] = chosen
+
+# Deleting cascades to every answer in the conversation, so it takes two
+# deliberate actions rather than one click
+confirmed: bool = st.sidebar.checkbox(
+    "Allow deleting", value=False, disabled=chosen is None, key="confirm_delete"
+)
+if st.sidebar.button(
+    "Delete this conversation",
+    use_container_width=True,
+    disabled=chosen is None or not confirmed,
+):
+    api("DELETE", f"/chat/conversations/{chosen}")
+    st.session_state["messages"] = []
+    st.session_state["conversation_id"] = None
+    st.session_state["confirm_delete"] = False
+    st.rerun()
+
 with st.sidebar.expander("Retrieval", expanded=False):
     retrieval_mode = st.selectbox(
         "Mode",
@@ -431,6 +490,13 @@ with st.sidebar.expander("Retrieval", expanded=False):
     top_k = st.slider("top_k", 1, 20, 5, help="How many chunks the model is given")
     candidates = st.slider(
         "candidates", 10, 200, 20, step=10, help="How many rows ranked before top_k"
+    )
+    rerank = st.checkbox(
+        "rerank",
+        value=False,
+        # `none` retrieves nothing, so there would be nothing to rescore
+        disabled=retrieval_mode == "none",
+        help="Rescore the candidates with a reranker, then keep top_k",
     )
     # One scope at a time, so the filters cannot intersect to nothing. The API
     # still accepts them together, which is what the agent will need later
@@ -474,25 +540,56 @@ with st.sidebar.expander("Retrieval", expanded=False):
 st.title("Lecture mentor")
 
 
-def render_sources(sources: list[dict]) -> None:
-    """Show every source the model was given, each in its own expander.
+def render_sources(sources: list[dict], key: str) -> None:
+    """Show the sources the model was given, one at a time behind a picker.
 
     The label matches the `[S1]` citations in the answer, so a citation can be
-    opened and checked against the chunk it points at.
+    opened and checked against the chunk it points at. One picker rather than
+    one expander each, because `top_k` can be 20.
+
+    Parameters
+    ----------
+    sources : list[dict]
+        The chunks the model was given, in the order it was given them.
+    key : str
+        Distinguishes this picker from the ones on other messages. Streamlit
+        widgets collide otherwise.
     """
+    if not sources:
+        return
+
+    labels: dict[int, str] = {}
     for position, hit in enumerate(sources, start=1):
         pages = ", ".join(map(str, hit["pages"])) or "?"
-        with st.expander(f"[S{position}] {hit['document_title']}, p. {pages}"):
-            st.caption(f"score {hit['score']:.3f}, chunk {hit['chunk_index']}")
-            st.markdown(hit["content"])
+        labels[position] = f"[S{position}] {hit['document_title']}, p. {pages}"
+
+    with st.expander(f"Sources ({len(sources)})"):
+        picked: int = st.selectbox(
+            "Source",
+            list(labels),
+            format_func=lambda position: labels[position],
+            label_visibility="collapsed",
+            key=f"source-{key}",
+        )
+        hit = sources[picked - 1]
+        # A reopened conversation has no scores: they belonged to the search
+        # that ran then and are not stored per chunk
+        caption: list[str] = []
+        if hit.get("rerank_score") is not None:
+            caption.append(f"rerank {hit['rerank_score']:.3f}")
+        if hit.get("score") is not None:
+            caption.append(f"score {hit['score']:.3f}")
+        caption.append(f"chunk {hit['chunk_index']}")
+        st.caption(", ".join(caption))
+        st.markdown(hit["content"])
 
 
 st.session_state.setdefault("messages", [])
 
-for message in st.session_state["messages"]:
+for position, message in enumerate(st.session_state["messages"]):
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
-        render_sources(message.get("sources", []))
+        render_sources(message.get("sources", []), key=str(position))
 
 question = st.chat_input("Ask about your lecture material")
 if question:
@@ -508,9 +605,11 @@ if question:
                 "/chat",
                 json={
                     "question": question,
+                    "conversation_id": st.session_state["conversation_id"],
                     "retrieval_mode": retrieval_mode,
                     "top_k": top_k,
                     "candidates": candidates,
+                    "rerank": rerank,
                     "document_ids": document_scope or None,
                     "edition_id": edition_scope,
                     "course_id": course_scope,
@@ -523,10 +622,16 @@ if question:
                 payload = response.json()
                 answer = payload["answer"]
                 sources = payload["sources"]
+                st.session_state["conversation_id"] = payload["conversation_id"]
             else:
+                # A stale id would otherwise 404 every later question too
+                if response.status_code == 404:
+                    st.session_state["conversation_id"] = None
                 answer = f"{response.status_code}: {response.text}"
         st.markdown(answer)
-        render_sources(sources)
+        # The index this answer is about to take, so the picker survives the
+        # rerun that repaints it from the history
+        render_sources(sources, key=str(len(st.session_state["messages"])))
 
     st.session_state["messages"].append(
         {"role": "assistant", "content": answer, "sources": sources}

@@ -144,6 +144,7 @@ CREATE TABLE "chat_answers" (
   "retrieved_chunk_ids" UUID[] NOT NULL DEFAULT '{}',
   "retrieval_mode" TEXT NOT NULL,              -- none | dense | keyword | hybrid | agentic
   "model" TEXT NOT NULL,
+  "temperature" REAL NOT NULL DEFAULT 0,       -- what the model sampled at
   "prompt_variant" TEXT NOT NULL,
   "normalize_query" BOOLEAN NOT NULL,          -- whether search_query was rewritten
   "rerank" BOOLEAN NOT NULL DEFAULT FALSE,     -- whether a cross encoder reordered the chunks
@@ -155,7 +156,8 @@ CREATE TABLE "chat_answers" (
   CONSTRAINT "chat_answers_tokens_nonnegative" CHECK (
     ("input_tokens" IS NULL OR "input_tokens" >= 0)
     AND ("output_tokens" IS NULL OR "output_tokens" >= 0)
-  )
+  ),
+  CONSTRAINT "chat_answers_temperature_range" CHECK ("temperature" BETWEEN 0 AND 2)
 );
 
 CREATE INDEX "chat_answers_user_created_idx" ON "chat_answers" ("user_id", "created_at" DESC);

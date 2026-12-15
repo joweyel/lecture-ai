@@ -14,7 +14,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REAL
 from sqlalchemy.orm import Mapped, mapped_column
 
 from models.base import Base
@@ -35,6 +35,10 @@ class ChatAnswers(Base):
             "(input_tokens IS NULL OR input_tokens >= 0) "
             "AND (output_tokens IS NULL OR output_tokens >= 0)",
             name="chat_answers_tokens_nonnegative",
+        ),
+        CheckConstraint(
+            "temperature BETWEEN 0 AND 2",
+            name="chat_answers_temperature_range",
         ),
         Index("chat_answers_user_created_idx", "user_id", text("created_at DESC")),
     )
@@ -60,6 +64,8 @@ class ChatAnswers(Base):
     )
     retrieval_mode: Mapped[str] = mapped_column(Text, nullable=False)
     model: Mapped[str] = mapped_column(Text, nullable=False)
+    # The effective value, after the request's None falls back to the setting
+    temperature: Mapped[float] = mapped_column(REAL, nullable=False, server_default="0")
     prompt_variant: Mapped[str] = mapped_column(Text, nullable=False)
     normalize_query: Mapped[bool] = mapped_column(Boolean, nullable=False)
     rerank: Mapped[bool] = mapped_column(

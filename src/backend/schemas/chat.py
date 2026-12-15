@@ -29,6 +29,12 @@ class ChatRequest(BaseModel):
     model: str | None = Field(
         None, description="Overrides the configured chat model for this request"
     )
+    temperature: float | None = Field(
+        None,
+        ge=0.0,
+        le=2.0,
+        description="Overrides `CHAT_TEMPERATURE` for this request",
+    )
     prompt_variant: str = Field(
         "permissive", description="Which answer prompt to use, see `PROMPTS_FILE`"
     )
@@ -125,6 +131,7 @@ class ChatResponse(BaseModel):
     answer: str = Field(description="The answer, in the language of the question")
     retrieval_mode: str = Field(description="Which pipeline answered")
     model: str = Field(description="Which model wrote the answer")
+    temperature: float = Field(description="The temperature the answer was written at")
     prompt_variant: str = Field(
         description="Which system prompt was used. `agent` in agentic mode, "
         "which is not a value a request may set"

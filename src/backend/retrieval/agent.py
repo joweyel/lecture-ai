@@ -179,13 +179,18 @@ async def search_material(
 
 
 @lru_cache
-def get_agent(model: str | None = None) -> CompiledStateGraph:
-    """Build the agent, cached per model.
+def get_agent(
+    model: str | None = None,
+    temperature: float | None = None,
+) -> CompiledStateGraph:
+    """Build the agent, cached per model and temperature.
 
     Parameters
     ----------
     model : str | None
         Which chat model reasons and answers. None falls back to `CHAT_MODEL`.
+    temperature : float | None
+        How it samples. None falls back to `CHAT_TEMPERATURE`.
 
     Returns
     -------
@@ -195,7 +200,7 @@ def get_agent(model: str | None = None) -> CompiledStateGraph:
         travels in the context.
     """
     return create_agent(
-        model=get_chat_model(model),
+        model=get_chat_model(model, temperature),
         tools=[search_material],
         system_prompt=agent_prompt(),
         context_schema=AgentContext,
@@ -212,6 +217,7 @@ async def run_agent(
     course_id: UUID | None = None,
     history: list[tuple[str, str]] | None = None,
     model: str | None = None,
+    temperature: float | None = None,
 ) -> AgentRun:
     """Answer a question by letting the model search as often as it needs.
 
@@ -233,6 +239,8 @@ async def run_agent(
         Earlier question and answer pairs, oldest first.
     model : str | None
         Which chat model to use. None falls back to `CHAT_MODEL`.
+    temperature : float | None
+        How it samples. None falls back to `CHAT_TEMPERATURE`.
 
     Returns
     -------
@@ -253,7 +261,9 @@ async def run_agent(
         messages += [HumanMessage(previous_question), AIMessage(previous_answer)]
     messages.append(HumanMessage(question))
 
-    result = await get_agent(model).ainvoke({"messages": messages}, context=context)
+    result = await get_agent(model, temperature).ainvoke(
+        {"messages": messages}, context=context
+    )
     produced: list[BaseMessage] = result["messages"]
 
     # Summed, not read off the last message: a run that searched twice made

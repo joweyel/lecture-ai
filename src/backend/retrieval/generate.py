@@ -18,16 +18,21 @@ logger = logging.getLogger(__name__)
 
 
 @lru_cache
-def get_chat_model(model: str | None = None) -> ChatOpenAI:
+def get_chat_model(
+    model: str | None = None,
+    temperature: float | None = None,
+) -> ChatOpenAI:
     """Build a chat model, cached per argument.
 
-    Temperature is fixed by `CHAT_TEMPERATURE`. Making it a parameter means
-    adding it here, or the cache returns a client with the previous temperature.
+    Both arguments are part of the cache key, so a second temperature builds
+    its own client instead of reusing the first one.
 
     Parameters
     ----------
     model : str | None
         Which model to build. None falls back to `CHAT_MODEL`.
+    temperature : float | None
+        How the model samples. None falls back to `CHAT_TEMPERATURE`.
 
     Returns
     -------
@@ -35,10 +40,13 @@ def get_chat_model(model: str | None = None) -> ChatOpenAI:
         The requested chat model.
     """
     name: str = model or settings.CHAT_MODEL
-    logger.info(f"get_chat_model: building {name}")
+    # `is None`, not `or`: 0.0 is falsy and is the value we use most
+    if temperature is None:
+        temperature = settings.CHAT_TEMPERATURE
+    logger.info(f"get_chat_model: building {name} at temperature {temperature}")
     return ChatOpenAI(
         model=name,
-        temperature=settings.CHAT_TEMPERATURE,
+        temperature=temperature,
         api_key=settings.OPENAI_API_KEY,
     )
 
@@ -74,6 +82,7 @@ async def generate(
     chunks: Sequence[RetrievedChunk],
     prompt_variant: str = "permissive",
     model: str | None = None,
+    temperature: float | None = None,
     history: list[tuple[str, str]] | None = None,
 ) -> AIMessage:
     """Answer a question from the retrieved chunks.
@@ -89,6 +98,8 @@ async def generate(
         Which system prompt to use, one of `variants()`.
     model : str | None
         Which chat model answers. None falls back to `CHAT_MODEL`.
+    temperature : float | None
+        How it samples. None falls back to `CHAT_TEMPERATURE`.
     history : list[tuple[str, str]] | None
         Earlier `(question, answer)` pairs of this conversation, oldest first.
         None or empty is the first question of a conversation, and makes this
@@ -113,4 +124,4 @@ async def generate(
     for previous_question, previous_answer in history or []:
         messages += [HumanMessage(previous_question), AIMessage(previous_answer)]
     messages.append(HumanMessage(f"Sources:\n\n{context}\n\nQuestion: {question}"))
-    return await get_chat_model(model).ainvoke(messages)
+    return await get_chat_model(model, temperature).ainvoke(messages)

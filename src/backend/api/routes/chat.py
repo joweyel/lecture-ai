@@ -210,6 +210,13 @@ async def ask(
     )
 
     query: str = chat_request.question
+    # Resolved here, not in `get_chat_model`, so the row stores the value that
+    # was used rather than the None that asked for the default
+    temperature: float = (
+        settings.CHAT_TEMPERATURE
+        if chat_request.temperature is None
+        else chat_request.temperature
+    )
     # Only the agent has anything between the question and the answer
     steps: list[dict[str, Any]] | None = None
     # What the request asked for, which the agentic branch overrides below
@@ -230,6 +237,7 @@ async def ask(
             course_id=chat_request.course_id,
             history=history,
             model=chat_request.model,
+            temperature=temperature,
         )
         steps = run.steps
         # `search_query` is NOT NULL, and a greeting is answered without
@@ -261,6 +269,7 @@ async def ask(
             chunks,
             chat_request.prompt_variant,
             chat_request.model,
+            temperature,
             history=history,
         )
         answer = str(response.content)
@@ -285,6 +294,7 @@ async def ask(
         answer=answer,
         retrieval_mode=cfg.mode,
         model=model,
+        temperature=temperature,
         prompt_variant=prompt_variant,
         normalize_query=normalized,
         rerank=reranked,
@@ -303,6 +313,7 @@ async def ask(
         "answer": answer,
         "retrieval_mode": cfg.mode,
         "model": model,
+        "temperature": temperature,
         "prompt_variant": prompt_variant,
         "search_query": query,
         "top_k": cfg.top_k,

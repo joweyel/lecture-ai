@@ -90,6 +90,17 @@ class Chunk:
     metadata: dict[str, Any]
 
 
+def collapse_whitespace(text: str) -> str:
+    """Collapses runs of spaces and tabs, and drops empty paragraphs."""
+    paragraphs = []
+    for paragraph in re.split(r"\n\s*\n", text):
+        cleaned = re.sub(r"[ \t]+", " ", paragraph).strip()
+        if cleaned:
+            paragraphs.append(cleaned)
+
+    return "\n\n".join(paragraphs)
+
+
 def normalize(text: str) -> str:
     """Removes placeholders from text and normalizes whitespace."""
     for placeholder in DOCLING_PLACEHOLDERS:
@@ -98,14 +109,26 @@ def normalize(text: str) -> str:
     text = fix_text(text)  # control chars, odd quotes etc. removed
     # Remove unknown character
     text = text.replace("\ufffd", "")
-    paragraphs = []
-    for paragraph in re.split(r"\n\s*\n", text):
-        cleaned = re.sub(r"[ \t]+", " ", paragraph).strip()
-        if cleaned:
-            paragraphs.append(cleaned)
 
-    normalized_text = "\n\n".join(paragraphs)
-    return normalized_text
+    # Docling fences code, where collapsing whitespace would flatten the
+    # indentation, so only the parts outside a fence are collapsed. An odd
+    # number of fences means a block spans two chunks, and the tail is left
+    # alone, which is the safe way to be wrong
+    parts: list[str] = text.split("```")
+    for position, part in enumerate(parts):
+        if position % 2:  # Inside a fence
+            continue
+        collapsed: str = collapse_whitespace(part)
+        if collapsed:
+            # Collapsing drops the line breaks around the part, and a fence
+            # only opens or closes when it starts its own line
+            if position:
+                collapsed = f"\n{collapsed}"
+            if position < len(parts) - 1:
+                collapsed = f"{collapsed}\n"
+        parts[position] = collapsed
+
+    return "```".join(parts)
 
 
 def chunk_pages(chunk: DocChunk) -> list[int]:

@@ -3,84 +3,92 @@
 Ingests lecture material and answers questions about it with citations that
 point back at the slide or page.
 
-## See it work
+## What you need
 
-Everything runs in Docker. Commands are run from the repository root.
+- Docker with compose
+- An `.env` in the repository root, copied from `.env.example` and filled in.
+  Compose refuses to start without `POSTGRES_USER`, `POSTGRES_PASSWORD`,
+  `POSTGRES_DB`, `PGADMIN_EMAIL` and `PGADMIN_PASSWORD`, the backend needs
+  `DATABASE_URL`, and nothing answers a question without `OPENAI_API_KEY`.
+- An nvidia gpu, optional. Without one everything still runs; extraction and
+  reranking are an order of magnitude slower.
+
+## Run it
+
+Commands are run from the repository root.
 
 ```bash
+cp .env.example .env           # then fill in OPENAI_API_KEY
 ./start_docker.sh gpu          # or cpu, without an nvidia gpu
 db/seed/seed.sh                # dev user and sample rows
-# Upload "simulated" until endpoint done
-cp ~/Documents/MVP-Lectures/books/3A979-8-8688-2946-8.pdf data/documents/
 ```
 
-Register the file in the SQL console on <http://localhost:8501>.
-`data/documents/` is mounted into the backend at `/data/documents`, and
-`file_path` holds the bare file name:
+| URL                                              | What it is                    |
+| ------------------------------------------------ | ----------------------------- |
+| <http://localhost:8502>                          | the mentor: upload, ask, read |
+| <http://localhost:5000/docs>                     | the API, every endpoint       |
+| <http://localhost:8501>                          | a SQL console, for debugging  |
+| <http://localhost:5050>                          | pgAdmin                       |
 
-```sql
-INSERT INTO documents (user_id, title, source_type, file_path, content_hash)
-VALUES (
-    '00000000-0000-0000-0000-000000000001',   -- the dev user from db/seed
-    'LangChain book',
-    'textbook',
-    '3A979-8-8688-2946-8.pdf',
-    'demo-1'
-)
-RETURNING id;
-```
+`cpu` and `gpu` are not interchangeable mid-flight: the gpu variant is a
+second compose file layered on the first, so a stack started one way has to be
+brought down before it is started the other.
 
-Run the pipeline with the id it printed. It extracts with docling, chunks,
-detects the language and embeds:
+### An existing database
+
+`db/init/` runs only when the volume is created. A database from before
+keyword search moved into Postgres has neither the extension nor the index,
+and `keyword` and `hybrid` searches fail there until both exist:
 
 ```bash
-docker compose exec backend python -m ingestion.ingest -d <document-uuid>
+docker compose exec -T db psql -U postgres -d app -c "CREATE EXTENSION IF NOT EXISTS pg_search;"
+docker compose exec -T db psql -U postgres -d app -c 'CREATE INDEX IF NOT EXISTS "chunks_bm25_idx" ON "chunks" USING bm25 ("id", "content");'
 ```
 
-That book is 744 pages. On a gpu it extracts in 33 s and ends at 917 chunks
-and 191356 tokens, embedded in four batches, about 40 s in total.
+A fresh volume needs neither.
 
-Then look at what landed, again in the SQL console:
+## Add material
 
-```sql
-SELECT
-    doc.title,
-    doc.status,
-    doc.language,
-    count(cnk.*) AS chunks,
-    round(avg(c.token_count)) AS avg_tokens
-FROM
-    documents doc
-LEFT JOIN chunks cnk
-    ON cnk.document_id = doc.id
-GROUP BY
-    doc.id,
-    doc.title,
-    doc.status,
-    doc.language;
+Upload a PDF in the mentor's sidebar, assign it to an edition, then press
+Ingest. The pipeline extracts with docling, chunks, detects the language and
+embeds; progress is polled until it finishes.
 
-SELECT
-    chunk_index,
-    meta_data->'pages' AS pages,
-    left(content, 60) AS start
-FROM
-    chunks
-ORDER BY
-    chunk_index
-LIMIT 5;
-```
+A 744 page book ends at 917 chunks and 191356 tokens, about 33 s to extract
+on a gpu and 40 s to embed. Only extraction uses the gpu: embedding is an API
+call, so it takes the same time either way.
 
-Swagger is on <http://localhost:5000/docs>.
+## Ask a question
+
+Type in the mentor's chat window. Every answer carries numbered sources, and
+each source names its document and page.
+
+| Mode      | What it does                                              |
+| --------- | --------------------------------------------------------- |
+| `none`    | no retrieval, the model answers from its own knowledge    |
+| `dense`   | vector search over the embedded chunks                    |
+| `keyword` | BM25 through `pg_search`                                  |
+| `hybrid`  | both, fused with reciprocal rank fusion                   |
+| `agentic` | the model decides whether and how often to search         |
+
+`rerank` applies to all but `none`: a cross encoder rescores the candidates
+before the top `k` are kept. It costs about three seconds on a gpu and thirty
+on a cpu.
+
+`none` is kept deliberately. It is the control: the same question answered
+without the material, next to the same question answered with it, is what
+shows the retrieval is doing the work.
 
 ## Where things are
 
-| Path               | What it holds                                     |
-| ------------------ | ------------------------------------------------- |
-| `src/backend/`     | FastAPI, SQLAlchemy 2.0 async, the ingestion code |
-| `src/frontend-st/` | Streamlit, currently a SQL console                |
-| `db/init/`         | the schema, applied when the volume is created    |
-| `db/seed/`         | dev user and sample rows                          |
-| `docs/`            | the API contract                                  |
+| Path                     | What it holds                                  |
+| ------------------------ | ---------------------------------------------- |
+| `src/backend/`           | FastAPI, SQLAlchemy 2.0 async                  |
+| `src/backend/ingestion/` | extraction, chunking, embedding                |
+| `src/backend/retrieval/` | search, reranking, generation, the agent       |
+| `src/frontend-st/`       | Streamlit, the mentor and the SQL console      |
+| `db/init/`               | the schema, applied when the volume is created |
+| `db/seed/`               | dev user and sample rows                       |
+| `docs/`                  | the API contract and the comparison table      |
 
 ## Before committing
 

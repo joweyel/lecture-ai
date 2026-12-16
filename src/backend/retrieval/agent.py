@@ -1,5 +1,5 @@
 import logging
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 from uuid import UUID
@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import settings
 from retrieval.generate import build_context, get_chat_model
 from retrieval.prompts import agent_prompt
-from retrieval.rag import RetrievalMode, RetrievedChunk, SearchConfig, search
+from retrieval.rag import RetrievedChunk, SearchConfig, search
 
 logger = logging.getLogger(__name__)
 
@@ -153,14 +153,12 @@ async def search_material(
         which the model never sees.
     """
     context: AgentContext = runtime.context
-    # `search` raises on AGENTIC, and hybrid is the strongest of the rest
-    cfg: SearchConfig = replace(context.cfg, mode=RetrievalMode.HYBRID)
 
     chunks: list[RetrievedChunk] = await search(
         session=context.session,
         user_id=context.user_id,
         query=query,
-        cfg=cfg,
+        cfg=context.cfg,
         document_ids=context.document_ids,
         edition_id=context.edition_id,
         course_id=context.course_id,
@@ -231,8 +229,7 @@ async def run_agent(
         The question as it was typed. Unlike the other modes it is not
         rewritten first: choosing what to search for is the model's job here.
     cfg : SearchConfig
-        `top_k`, `candidates` and `rerank`. `mode` is ignored, since every
-        search runs hybrid.
+        Used as given by every search the model makes, `mode` included.
     document_ids, edition_id, course_id
         The scope the user chose.
     history : list[tuple[str, str]] | None

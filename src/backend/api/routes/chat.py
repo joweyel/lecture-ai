@@ -178,6 +178,11 @@ async def ask(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"prompt_variant must be one of {variants()}",
         )
+    if chat_request.agentic and chat_request.retrieval_mode == "none":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="agentic needs something to search: retrieval_mode cannot be none",
+        )
 
     # SearchConfig has slots, so the default lives on an instance, not the class
     top_k: int = chat_request.top_k or SearchConfig().top_k
@@ -223,7 +228,7 @@ async def ask(
     prompt_variant: str = chat_request.prompt_variant
     normalized: bool = chat_request.normalize_query
 
-    if cfg.mode is RetrievalMode.AGENTIC:
+    if chat_request.agentic:
         # The agent has its own prompt and picks its own search terms
         prompt_variant = "agent"
         normalized = False
@@ -293,6 +298,7 @@ async def ask(
         search_query=query,
         answer=answer,
         retrieval_mode=cfg.mode,
+        agentic=chat_request.agentic,
         model=model,
         temperature=temperature,
         prompt_variant=prompt_variant,
@@ -312,6 +318,7 @@ async def ask(
         "conversation_id": conversation_id,
         "answer": answer,
         "retrieval_mode": cfg.mode,
+        "agentic": chat_request.agentic,
         "model": model,
         "temperature": temperature,
         "prompt_variant": prompt_variant,

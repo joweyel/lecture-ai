@@ -486,7 +486,7 @@ with st.sidebar.expander("Retrieval", expanded=False):
     retrieval_mode = st.selectbox(
         "Mode",
         ["dense", "keyword", "hybrid", "none"],
-        help="How chunks are found. `none` retrieves nothing and is the baseline",
+        help="How a search ranks. `none` retrieves nothing and is the baseline",
     )
     top_k = st.slider("top_k", 1, 20, 5, help="How many chunks the model is given")
     candidates = st.slider(
@@ -498,6 +498,14 @@ with st.sidebar.expander("Retrieval", expanded=False):
         # `none` retrieves nothing, so there would be nothing to rescore
         disabled=retrieval_mode == "none",
         help="Rescore the candidates with a reranker, then keep top_k",
+    )
+    agentic = st.checkbox(
+        "agentic",
+        value=False,
+        # The backend rejects this pairing: every search would return nothing
+        disabled=retrieval_mode == "none",
+        help="Let the model decide whether and how often to search, each "
+        "search using the mode above",
     )
     # One scope at a time, so the filters cannot intersect to nothing. The API
     # still accepts them together, which is what the agent will need later
@@ -638,6 +646,7 @@ if question:
                     "question": question,
                     "conversation_id": st.session_state["conversation_id"],
                     "retrieval_mode": retrieval_mode,
+                    "agentic": agentic,
                     "top_k": top_k,
                     "candidates": candidates,
                     "rerank": rerank,

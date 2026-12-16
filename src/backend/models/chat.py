@@ -63,6 +63,9 @@ class ChatAnswers(Base):
         ARRAY(Uuid), nullable=False, server_default=text("'{}'::uuid[]")
     )
     retrieval_mode: Mapped[str] = mapped_column(Text, nullable=False)
+    agentic: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     model: Mapped[str] = mapped_column(Text, nullable=False)
     # The effective value, after the request's None falls back to the setting
     temperature: Mapped[float] = mapped_column(REAL, nullable=False, server_default="0")

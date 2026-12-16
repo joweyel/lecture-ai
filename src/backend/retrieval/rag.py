@@ -34,11 +34,12 @@ type RankedChunkRow = Row[UUID, UUID, str, int, str, dict, float]
 
 
 class RetrievalMode(StrEnum):
+    """How one search ranks. Whether the model drives it is `agentic`, apart."""
+
     NONE = "none"
     DENSE = "dense"
     KEYWORD = "keyword"
     HYBRID = "hybrid"
-    AGENTIC = "agentic"
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,8 +387,7 @@ async def search(
     ------
     ValueError
         If `cfg.candidates` is smaller than `cfg.top_k`, which would return
-        fewer chunks than were asked for, or for `RetrievalMode.AGENTIC`,
-        which `run_agent` answers instead.
+        fewer chunks than were asked for.
     """
     cfg = cfg or SearchConfig()
     if cfg.candidates < cfg.top_k:
@@ -396,10 +396,6 @@ async def search(
         )
     if cfg.mode is RetrievalMode.NONE:
         return []
-    if cfg.mode is RetrievalMode.AGENTIC:
-        # `run_agent` drives this mode and calls back in with `hybrid`, so
-        # reaching here means something bypassed it
-        raise ValueError(f"{cfg.mode} is answered by run_agent, not by search")
 
     results: list[RetrievedChunk]
     match cfg.mode:

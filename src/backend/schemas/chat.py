@@ -21,10 +21,14 @@ class ChatRequest(BaseModel):
             "answer. None starts a new one"
         ),
     )
-    retrieval_mode: Literal["none", "dense", "keyword", "hybrid", "agentic"] = Field(
+    retrieval_mode: Literal["none", "dense", "keyword", "hybrid"] = Field(
         "dense",
-        description="`none` skips retrieval and is the baseline. `agentic` "
-        "lets the model decide whether and how often to search",
+        description="How a search ranks. `none` skips retrieval and is the baseline",
+    )
+    agentic: bool = Field(
+        False,
+        description="Let the model decide whether and how often to search, "
+        "using `retrieval_mode` for each search it makes",
     )
     model: str | None = Field(
         None, description="Overrides the configured chat model for this request"
@@ -129,7 +133,8 @@ class ChatResponse(BaseModel):
     id: UUID = Field(description="The stored `chat_answers` row")
     conversation_id: UUID = Field(description="Send this back to continue the thread")
     answer: str = Field(description="The answer, in the language of the question")
-    retrieval_mode: str = Field(description="Which pipeline answered")
+    retrieval_mode: str = Field(description="How each search ranked")
+    agentic: bool = Field(description="Whether the model drove the searching")
     model: str = Field(description="Which model wrote the answer")
     temperature: float = Field(description="The temperature the answer was written at")
     prompt_variant: str = Field(

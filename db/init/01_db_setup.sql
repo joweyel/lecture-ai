@@ -142,7 +142,8 @@ CREATE TABLE "chat_answers" (
   "answer" TEXT NOT NULL,
   "citations" JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{chunk_id, page}]
   "retrieved_chunk_ids" UUID[] NOT NULL DEFAULT '{}',
-  "retrieval_mode" TEXT NOT NULL,              -- none | dense | keyword | hybrid | agentic
+  "retrieval_mode" TEXT NOT NULL,              -- how a search ranked: none | dense | keyword | hybrid
+  "agentic" BOOLEAN NOT NULL DEFAULT FALSE,    -- whether the model drove the searching
   "model" TEXT NOT NULL,
   "temperature" REAL NOT NULL DEFAULT 0,       -- what the model sampled at
   "prompt_variant" TEXT NOT NULL,

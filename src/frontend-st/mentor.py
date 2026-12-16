@@ -18,6 +18,7 @@ SOURCE_TYPES = [
     "slides",
     "lecture_transcript",
     "exercise_sheet",
+    "exercise_solution",
     "textbook",
     "lecture_notes",
     "paper",
@@ -81,7 +82,8 @@ def detail_of(response: requests.Response) -> str:
 universities = get_list("/universities")
 courses = get_list("/courses")
 editions = get_list("/editions")
-documents = get_list("/documents")
+# With the editions, so two documents of the same name stay distinguishable
+documents = get_list("/documents?include_edition=true")
 
 university_names = {u["id"]: u["name"] for u in universities}
 course_names = {c["id"]: c["name"] for c in courses}
@@ -258,10 +260,32 @@ with st.sidebar.expander("Courses and editions"):
 st.sidebar.divider()
 st.sidebar.header("Status")
 
+
+def document_label(document: dict, status: bool = True) -> str:
+    """Name a document so two of the same title stay apart.
+
+    Parameters
+    ----------
+    document : dict
+        One entry of `/documents?include_edition=true`.
+    status : bool, default True
+        Whether to append the ingestion status.
+
+    Returns
+    -------
+    str
+        The title, the editions it belongs to when it has any, and the status.
+    """
+    label: str = document["title"]
+    if document["edition_label"]:
+        label = f"{label} ({document['edition_label']})"
+    return f"{label} [{document['status']}]" if status else label
+
+
 if not documents:
     st.sidebar.caption("No documents yet.")
 else:
-    labels = {d["id"]: f"{d['title']} [{d['status']}]" for d in documents}
+    labels = {d["id"]: document_label(d) for d in documents}
     ids = list(labels)
 
     # The widget owns `watch_id` through its key, so the selection survives a
@@ -515,7 +539,7 @@ with st.sidebar.expander("Retrieval", expanded=False):
     )
     # One scope at a time, so the filters cannot intersect to nothing. The API
     # still accepts them together, which is what the agent will need later
-    scope_kind = st.radio(
+    scope_mode = st.radio(
         "Scope",
         ["Everything", "Course", "Documents"],
         horizontal=True,
@@ -526,7 +550,7 @@ with st.sidebar.expander("Retrieval", expanded=False):
     edition_scope: str | None = None
     document_scope: list[str] = []
 
-    if scope_kind == "Course":
+    if scope_mode == "Course":
         course_scope = st.selectbox(
             "Course",
             list(course_names),
@@ -539,8 +563,13 @@ with st.sidebar.expander("Retrieval", expanded=False):
             format_func=lambda eid: of_course[eid] if eid else "All editions",
             help="Material assigned to no edition is never in scope here",
         )
-    elif scope_kind == "Documents":
-        ingested = {d["id"]: d["title"] for d in documents if d["status"] == "done"}
+    elif scope_mode == "Documents":
+        # No status, since everything listed here is already ingested
+        ingested = {
+            d["id"]: document_label(d, status=False)
+            for d in documents
+            if d["status"] == "done"
+        }
         document_scope = st.multiselect(
             "Documents",
             list(ingested),

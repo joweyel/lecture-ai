@@ -77,6 +77,11 @@ class DocumentRead(BaseModel):
         None, description="When the ingestion pipeline finished, if it has"
     )
     created_at: datetime = Field(description="When the entry was created")
+    edition_label: str | None = Field(
+        None,
+        description="The courses and terms this belongs to, newest first, "
+        "semicolon separated. None when unassigned or not asked for",
+    )
 
 
 class DocumentStatus(BaseModel):

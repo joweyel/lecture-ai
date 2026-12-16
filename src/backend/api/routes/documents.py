@@ -46,6 +46,9 @@ RUNNING_STATES: set[IngestionStatus] = {
 async def list_documents(
     session: SessionDep,
     user_id: CurrentUserId,
+    include_edition: Annotated[
+        bool, Query(description="Fill `edition_label` with the editions it is in")
+    ] = False,
 ) -> list[DocumentRead]:
     """List the current user's documents, newest first.
 
@@ -55,18 +58,48 @@ async def list_documents(
         The database session.
     user_id: CurrentUserId
         The ID of the current user.
+    include_edition: bool, default False
+        Whether to name the course and term each document belongs to. Off by
+        default, since it costs a three table join a caller may not need.
 
     Returns
     -------
     list[DocumentRead]
         The list of documents obtained from the database.
     """
-    stmt = (  # Get all documents for the current user
-        select(Documents)
+    if not include_edition:
+        stmt = (  # Get all documents for the current user
+            select(Documents)
+            .where(Documents.user_id == user_id)
+            .order_by(Documents.created_at.desc())
+        )
+        return list(await session.scalars(stmt))
+
+    stmt = (
+        select(Documents, Courses.name, LectureEditions.year, LectureEditions.season)
+        # Outer, so a document in no edition is still listed
+        .outerjoin(LectureDocuments, LectureDocuments.document_id == Documents.id)
+        .outerjoin(LectureEditions, LectureEditions.id == LectureDocuments.edition_id)
+        .outerjoin(Courses, Courses.id == LectureEditions.course_id)
         .where(Documents.user_id == user_id)
-        .order_by(Documents.created_at.desc())
+        .order_by(Documents.created_at.desc(), LectureEditions.year.desc())
     )
-    return (await session.scalars(stmt)).all()
+
+    # One row per edition, so a document reused across two of them arrives
+    # twice and both editions are kept, newest first
+    found: dict[UUID, Documents] = {}
+    editions: dict[UUID, list[str]] = {}
+    for document, course, year, season in (await session.execute(stmt)).all():
+        found.setdefault(document.id, document)
+        if course is not None:
+            editions.setdefault(document.id, []).append(f"{course}, {season} {year}")
+
+    return [
+        DocumentRead.model_validate(document).model_copy(
+            update={"edition_label": "; ".join(editions.get(document_id, [])) or None}
+        )
+        for document_id, document in found.items()
+    ]
 
 
 @router.post("", response_model=DocumentRead, status_code=status.HTTP_201_CREATED)

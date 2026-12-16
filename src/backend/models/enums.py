@@ -5,6 +5,7 @@ class SourceType(enum.StrEnum):
     SLIDES = "slides"
     LECTURE_TRANSCRIPT = "lecture_transcript"
     EXERCISE_SHEET = "exercise_sheet"
+    EXERCISE_SOLUTION = "exercise_solution"
     TEXTBOOK = "textbook"
     LECTURE_NOTES = "lecture_notes"
     PAPER = "paper"

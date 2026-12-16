@@ -6,6 +6,7 @@ CREATE TYPE "source_type" AS ENUM(
   'slides',
   'lecture_transcript',
   'exercise_sheet',
+  'exercise_solution',
   'textbook',
   'lecture_notes',
   'paper',

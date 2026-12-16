@@ -564,18 +564,52 @@ with st.sidebar.expander("Retrieval", expanded=False):
             help="Material assigned to no edition is never in scope here",
         )
     elif scope_mode == "Documents":
+        ready = [d for d in documents if d["status"] == "done"]
+        # One entry per edition that has ingested material in it
+        lectures: list[str] = sorted(
+            {
+                single
+                for d in ready
+                if d["edition_label"]
+                for single in d["edition_label"].split("; ")
+            }
+        )
+        lecture_filter = st.selectbox(
+            "Lecture",
+            [None, *lectures],
+            format_func=lambda name: name or "All documents",
+            help="Narrows the list below. What is already picked stays picked",
+        )
         # No status, since everything listed here is already ingested
-        ingested = {
+        visible = {
             d["id"]: document_label(d, status=False)
-            for d in documents
-            if d["status"] == "done"
+            for d in ready
+            if lecture_filter is None
+            or (d["edition_label"] and lecture_filter in d["edition_label"])
         }
-        document_scope = st.multiselect(
+        st.session_state.setdefault("picked", set())
+        chosen = st.multiselect(
             "Documents",
-            list(ingested),
-            format_func=lambda document_id: ingested[document_id],
+            list(visible),
+            default=[i for i in st.session_state["picked"] if i in visible],
+            format_func=lambda document_id: visible[document_id],
             placeholder="Pick at least one",
         )
+        # The widget only ever sees what the filter shows, so its answer
+        # replaces those and everything the filter hides is kept
+        st.session_state["picked"] = (st.session_state["picked"] - set(visible)) | set(
+            chosen
+        )
+        document_scope = [
+            d["id"] for d in ready if d["id"] in st.session_state["picked"]
+        ]
+
+        hidden: int = len(document_scope) - len(chosen)
+        if hidden:
+            st.caption(f"{len(document_scope)} in scope, {hidden} hidden by the filter")
+        if document_scope and st.button("Clear the selection"):
+            st.session_state["picked"] = set()
+            st.rerun()
 
 # --------------------------------------------------------------------------
 # Main area: chat

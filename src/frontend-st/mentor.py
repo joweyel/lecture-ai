@@ -5,6 +5,7 @@ Talks to the backend over HTTP only, so it never needs database credentials.
 
 import os
 import re
+from collections import Counter
 from datetime import date
 
 import requests
@@ -428,12 +429,17 @@ st.session_state.setdefault("conversation_id", None)
 
 conversations = get_list("/chat/conversations")
 # None is the first entry, so picking it starts a new conversation
-titles: dict[str | None, str] = {None: "New conversation"} | {
-    conversation["conversation_id"]: (
-        f"{conversation['title']} ({conversation['questions']})"
+titles: dict[str | None, str] = {None: "New conversation"}
+# The title is generated from the question, so asking the same thing twice
+# produces two identical labels and the picker cannot tell them apart. Repeats
+# are numbered, newest first, the way a file manager numbers them
+seen: Counter[str] = Counter()
+for conversation in conversations:
+    title: str = conversation["title"]
+    seen[title] += 1
+    titles[conversation["conversation_id"]] = (
+        title if seen[title] == 1 else f"{title} ({seen[title]})"
     )
-    for conversation in conversations
-}
 
 current: str | None = st.session_state["conversation_id"]
 # No `key`: with one, Streamlit keeps the widget's value and ignores `index`,
@@ -637,7 +643,14 @@ if question:
         st.markdown(question)
 
     sources: list[dict] = []
-    with st.chat_message("assistant"):
+    # The request blocks for several seconds and an empty bubble reads as a
+    # hang. Real stage ticks need the backend to report them, which it does not
+    waiting: str = (
+        "Writing the answer"
+        if retrieval_mode == "none"
+        else f"Searching your material, {retrieval_mode}"
+    )
+    with st.chat_message("assistant"), st.spinner(waiting):
         try:
             response = api(
                 "POST",

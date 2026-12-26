@@ -10,9 +10,8 @@ from models.enums import Lang
 class ChunkRead(BaseModel):
     """One chunk, without its embedding.
 
-    `embedding` and `tsv` are left out on purpose. The embedding would add
-    1024 floats per chunk to every response, and the tsvector is a Postgres
-    internal.
+    `embedding` is left out on purpose: it would add 1024 floats per chunk to
+    every response.
     """
 
     model_config = ConfigDict(

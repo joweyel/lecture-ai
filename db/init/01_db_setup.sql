@@ -99,16 +99,6 @@ CREATE TABLE "chunks" (
   "embedding_model" TEXT,
   "token_count" INTEGER,
   "language" lang,
-  "tsv" tsvector GENERATED ALWAYS AS (
-    to_tsvector(
-      CASE "language"
-        WHEN 'de' THEN 'german'::regconfig
-        WHEN 'en' THEN 'english'::regconfig
-        ELSE 'english'::regconfig -- default to english
-      END,
-      "content"
-    )
-  ) STORED,
   CONSTRAINT "chunks_chunk_index_nonnegative" CHECK ("chunk_index" >= 0),
   CONSTRAINT "chunks_token_count_positive" CHECK (
     "token_count" IS NULL
@@ -176,13 +166,22 @@ CREATE UNIQUE INDEX "lecture_editions_course_year_season_idx" ON "lecture_editio
 
 CREATE INDEX "lecture_documents_document_idx" ON "lecture_documents" ("document_id");
 
-CREATE INDEX "chunks_document_idx" ON "chunks" ("document_id");
-
+-- First column is "document_id", so a filter on it alone uses this index too
 CREATE UNIQUE INDEX "chunks_document_chunk_index_idx" ON "chunks" ("document_id", "chunk_index");
 
-CREATE INDEX "chunks_tsv_idx" ON "chunks" USING GIN ("tsv");
--- Holds the term statistics BM25 needs and updates them on every write
-CREATE INDEX "chunks_bm25_idx" ON "chunks" USING bm25 ("id", "content");
+-- Holds the term statistics BM25 needs and updates them on every write.
+-- "content" unstemmed for exact terms, "content_en" stemmed for word forms
+CREATE INDEX "chunks_bm25_idx" ON "chunks" USING bm25 (
+  "id",
+  "content",
+  -- one option per string: the combined form parses but is read as a stemmer
+  ("content"::pdb.simple('stemmer=english', 'alias=content_en'))
+);
+
+-- Approximate nearest neighbour. The eval baseline runs with
+-- enable_indexscan off, so the recall gap against exact search is measurable
+CREATE INDEX "chunks_embedding_idx" ON "chunks"
+USING hnsw ("embedding" vector_cosine_ops);
 
 COMMENT ON COLUMN "documents"."content_hash" IS 'Avoids reinserting identical documents';
 

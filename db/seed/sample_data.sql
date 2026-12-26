@@ -184,8 +184,8 @@ ON CONFLICT (edition_id, document_id) DO UPDATE SET
     week = EXCLUDED.week;
 
 -- ── Chunks ──────────────────────────────────────────────────────────────────
--- Both languages, so the tsv generated column exercises the german and the
--- english text search configuration. embedding stays NULL until ingestion runs.
+-- Both languages, so the lang enum is exercised. embedding stays NULL until
+-- ingestion runs.
 
 INSERT INTO chunks (id, document_id, chunk_index, content, metadata, token_count, language)
 VALUES

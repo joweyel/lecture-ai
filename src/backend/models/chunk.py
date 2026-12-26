@@ -5,7 +5,6 @@ from uuid import UUID
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     CheckConstraint,
-    Computed,
     DateTime,
     ForeignKey,
     Index,
@@ -15,7 +14,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ENUM, JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ENUM, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from models.base import Base
@@ -47,7 +46,6 @@ class Chunks(Base):
             "chunk_index",
             unique=True,
         ),
-        Index("chunks_tsv_idx", "tsv", postgresql_using="gin"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -73,14 +71,6 @@ class Chunks(Base):
             name="lang",
             create_type=False,
             values_callable=enum_values,
-        ),
-    )
-    tsv: Mapped[str | None] = mapped_column(
-        TSVECTOR,
-        Computed(
-            "to_tsvector(CASE language WHEN 'de' THEN 'german'::regconfig WHEN 'en' "
-            "THEN 'english'::regconfig ELSE 'english'::regconfig END, content)",
-            persisted=True,
         ),
     )
 

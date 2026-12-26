@@ -468,7 +468,7 @@ async def list_document_chunks(
     # https://docs.sqlalchemy.org/en/20/tutorial/data_select.html#scalar-and-correlated-subqueries
     stmt = (
         select(Chunks)
-        .options(defer(Chunks.embedding), defer(Chunks.tsv))
+        .options(defer(Chunks.embedding))
         .where(Chunks.document_id == document_id)
         .order_by(Chunks.chunk_index)
         .limit(limit)

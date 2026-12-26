@@ -15,7 +15,8 @@ from enum import StrEnum
 from uuid import UUID
 
 from langsmith import traceable
-from sqlalchemy import ColumnElement, Row, Select, func, select
+from sqlalchemy import REAL, ColumnElement, Row, Select, cast, func, select
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
@@ -211,9 +212,10 @@ async def keyword_search(
 ) -> list[RetrievedChunk]:
     """Chunks matching the question's terms, ranked by BM25.
 
-    Matches terms exactly, so it retrieves rare identifiers that dense search
-    ranks poorly. BM25 weights a term by how rare it is, which is what makes
-    "reciprocal" count for more than "rank".
+    Matches terms, so it retrieves rare identifiers that dense search ranks
+    poorly. BM25 weights a term by how rare it is, which is what makes
+    "reciprocal" count for more than "rank". The index holds the text twice,
+    unstemmed and stemmed, and a match on the unstemmed field ranks higher.
 
     Postgres does the matching and the ranking, through `pg_search`'s
     `chunks_bm25_idx`. The index holds the term statistics BM25 needs and
@@ -247,7 +249,22 @@ async def keyword_search(
     """
     # `paradedb.match`, not the bare `@@@` string form: that one parses Tantivy
     # syntax, so a question containing a colon is read as `field:term` and errors
-    match: ColumnElement[bool] = func.paradedb.match("content", query)
+    #
+    # Both views of the text, scored as one query. `disjunction_max` takes the
+    # better of the two rather than adding them, so a term found in both does
+    # not count twice. The unstemmed field is boosted, so a literal hit still
+    # outranks one that only matches after stemming
+    match: ColumnElement[bool] = func.paradedb.disjunction_max(
+        array(
+            [
+                # cast: `boost` takes a `real`, a Python float binds as double
+                func.paradedb.boost(
+                    cast(2.0, REAL), func.paradedb.match("content", query)
+                ),
+                func.paradedb.match("content_en", query),
+            ]
+        )
+    )
     relevance: ColumnElement[float] = func.paradedb.score(Chunks.id)
     stmt = (
         _scoped_query(user_id, document_ids, source_types, edition_id, course_id)

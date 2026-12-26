@@ -56,8 +56,8 @@ def table_definition(table: str) -> pd.DataFrame:
         cur.execute(COLUMN_SQL, (table,))
         cols = [c.name for c in cur.description]
         df = pd.DataFrame(cur.fetchall(), columns=cols)
-    # the tsv default is a whole CASE expression; left whole it squeezes
-    # every other column flat. Full text is still in the cell tooltip.
+    # A long default squeezes every other column flat. Full text stays in the
+    # cell tooltip.
     df["default"] = df["default"].apply(
         lambda v: v[:27] + "…" if isinstance(v, str) and len(v) > 28 else v
     )

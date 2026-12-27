@@ -618,6 +618,10 @@ with st.sidebar.expander("Retrieval", expanded=False):
 st.title("Lecture mentor")
 
 
+# Fenced blocks and inline spans, captured so `split` keeps them
+CODE = re.compile(r"(```.*?```|`[^`\n]*`)", re.DOTALL)
+
+
 # Streamlit renders maths between `$` and `$$` and has no setting for the
 # LaTeX pairs models write: https://github.com/streamlit/streamlit/issues/9272
 # The two substitutions follow huggingface.co/spaces/Intel/hebrew-math-tutor,
@@ -625,8 +629,8 @@ st.title("Lecture mentor")
 def as_streamlit_latex(answer: str) -> str:
     """Rewrite LaTeX math delimiters into the ones Streamlit renders.
 
-    Code is left alone, so a fenced block holding either pair stays as it was
-    typed.
+    Code is left alone, so an answer explaining that inline maths is written
+    as `\\(x\\)` keeps the delimiters it is talking about.
 
     Parameters
     ----------
@@ -638,14 +642,14 @@ def as_streamlit_latex(answer: str) -> str:
     str
         The same text, with inline maths in `$` and displayed maths in `$$`.
     """
-    parts: list[str] = answer.split("```")
+    parts: list[str] = CODE.split(answer)
     for position, part in enumerate(parts):
-        if position % 2:  # Inside a fence
+        if position % 2:  # A captured code span
             continue
         part = re.sub(r"\\\[(.+?)\\\]", r"$$\1$$", part, flags=re.DOTALL)
         parts[position] = re.sub(r"\\\((.+?)\\\)", r"$\1$", part, flags=re.DOTALL)
 
-    return "```".join(parts)
+    return "".join(parts)
 
 
 def render_sources(sources: list[dict], key: str) -> None:

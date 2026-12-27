@@ -37,6 +37,11 @@ class ChatAnswers(Base):
             name="chat_answers_tokens_nonnegative",
         ),
         CheckConstraint(
+            "(top_k IS NULL OR top_k > 0) "
+            "AND (candidates IS NULL OR candidates >= top_k)",
+            name="chat_answers_retrieval_sizes",
+        ),
+        CheckConstraint(
             "temperature BETWEEN 0 AND 2",
             name="chat_answers_temperature_range",
         ),
@@ -74,6 +79,11 @@ class ChatAnswers(Base):
     rerank: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # The effective sizes, after the request's None falls back to the default.
+    # Nullable because the rows written before these columns existed cannot
+    # say, not because a new row may leave them out
+    top_k: Mapped[int | None] = mapped_column(Integer)
+    candidates: Mapped[int | None] = mapped_column(Integer)
     # The agent's tool calls and their results, serialized. Null in every
     # other mode, where there is nothing between the question and the answer.
     # `none_as_null` so that None is SQL NULL: the default writes JSON null,
@@ -82,6 +92,9 @@ class ChatAnswers(Base):
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
+    # Groups one eval batch, so `report.py` can leave out questions asked by
+    # hand. Null is a question nobody tagged, which is every manual one
+    run_tag: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

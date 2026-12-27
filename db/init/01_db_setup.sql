@@ -140,14 +140,22 @@ CREATE TABLE "chat_answers" (
   "prompt_variant" TEXT NOT NULL,
   "normalize_query" BOOLEAN NOT NULL,          -- whether search_query was rewritten
   "rerank" BOOLEAN NOT NULL DEFAULT FALSE,     -- whether a cross encoder reordered the chunks
+  "top_k" INTEGER,                             -- how many chunks the model was given, per search
+  "candidates" INTEGER,                        -- how many the search ranked before cutting to top_k
   "steps" JSONB,                               -- the agent's tool calls and results, null in every other mode
   "input_tokens" INTEGER,
   "output_tokens" INTEGER,
   "latency_ms" INTEGER,
+  "run_tag" TEXT,                              -- names an eval batch, null for a question asked by hand
   "created_at" timestamptz NOT NULL DEFAULT (now()),
   CONSTRAINT "chat_answers_tokens_nonnegative" CHECK (
     ("input_tokens" IS NULL OR "input_tokens" >= 0)
     AND ("output_tokens" IS NULL OR "output_tokens" >= 0)
+  ),
+  -- Null only on rows written before these columns existed: /chat sets both
+  CONSTRAINT "chat_answers_retrieval_sizes" CHECK (
+    ("top_k" IS NULL OR "top_k" > 0)
+    AND ("candidates" IS NULL OR "candidates" >= "top_k")
   ),
   CONSTRAINT "chat_answers_temperature_range" CHECK ("temperature" BETWEEN 0 AND 2)
 );

@@ -19,6 +19,9 @@ RUN docling-tools models download layout
 # Downloads model when building container (2.2 GB)
 RUN python -c "from sentence_transformers import CrossEncoder; CrossEncoder('BAAI/bge-reranker-v2-m3')"
 
+# The models are in the image. Without this every load asks the Hub first
+ENV HF_HUB_OFFLINE=1
+
 EXPOSE 5000
 CMD ["uvicorn", "main:app", \
     "--host", "0.0.0.0", \

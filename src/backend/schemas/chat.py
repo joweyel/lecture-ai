@@ -5,6 +5,67 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class Sufficiency(BaseModel):
+    """Whether the sources support an answer. Not the answer itself.
+
+    Handed to `with_structured_output`, so the verdict is a schema the model
+    fills rather than a sentence it may hedge. The docstring and the field
+    descriptions are sent to the model, so they are written for it to read.
+    """
+
+    # First, because the fields are generated in order: a reason written after
+    # the verdict would defend it rather than lead to it
+    reason: str = Field(
+        description=(
+            "One sentence naming what the sources do or do not establish. "
+            "Name the source numbers you are judging"
+        )
+    )
+    sufficient: bool = Field(
+        description=(
+            "True when at least one source states or directly supports part of "
+            "what the question asks. False when none of them does"
+        )
+    )
+
+
+class CitedAnswer(BaseModel):
+    """The shape the model must return: the answer, and which sources it used.
+
+    Handed to `with_structured_output`, so naming the sources is a schema the
+    model satisfies rather than an instruction it may ignore. The docstring and
+    every field description are sent to the model as the schema's own
+    documentation, so they are written for it to read.
+
+    `citations` holds the numbers from the `[S1]` labels, not chunk ids. A
+    number is something the model copies correctly; a UUID is not.
+    """
+
+    # First, because the fields are generated in order: reasoning written
+    # after the answer would be a justification of it rather than a route to it
+    reasoning: str | None = Field(
+        None,
+        description=(
+            "Only when the instructions ask you to work through the sources "
+            "before answering: what each source contributes to the question. "
+            "Leave this out otherwise"
+        ),
+    )
+    answer: str = Field(
+        description=(
+            "The answer to the question, based only on the given sources. Cite "
+            "the sources inline as [S1], [S2] at the point they are used, so a "
+            "reader can tell which sentence rests on which source"
+        )
+    )
+    citations: list[int] = Field(
+        description=(
+            "The numbers of the sources cited in the answer, the same ones that "
+            "appear as [S1] labels in the text"
+        )
+    )
+
+
 class ChatRequest(BaseModel):
     """What a client sends to ask a question.
 
@@ -54,6 +115,13 @@ class ChatRequest(BaseModel):
     rerank: bool = Field(
         False, description="Rescore the candidates with a cross encoder before top_k"
     )
+    gate: bool = Field(
+        False,
+        description=(
+            "Check whether the retrieved chunks support an answer, and refuse "
+            "instead of answering when they do not"
+        ),
+    )
     document_ids: list[UUID] | None = Field(
         None, description="Restrict retrieval to these documents. None searches all"
     )
@@ -62,6 +130,13 @@ class ChatRequest(BaseModel):
     )
     course_id: UUID | None = Field(
         None, description="Restrict retrieval to every edition of one course"
+    )
+    run_tag: str | None = Field(
+        None,
+        max_length=100,
+        description="Labels this row as part of one eval batch, so the "
+        "comparison table can be grouped by it and questions asked by hand "
+        "left out. None for a normal question",
     )
 
 
@@ -150,6 +225,9 @@ class ChatResponse(BaseModel):
     sources: list[SearchSource] = Field(
         description="The sources, in the order their `[S1]` labels used"
     )
+    citations: list[UUID] = Field(
+        description="The `chunk_id`s the answer rests on, a subset of `sources`"
+    )
 
 
 class ConversationTurn(BaseModel):
@@ -163,6 +241,9 @@ class ConversationTurn(BaseModel):
     answer: str = Field(description="What the model replied")
     created_at: datetime = Field(description="When the answer was stored")
     sources: list[ConversationSource] = Field(
-        description="What the answer cites, in the order the labels used. "
+        description="What the search returned, in the order the labels used. "
         "A chunk deleted since, by a re-ingest, drops out"
+    )
+    citations: list[UUID] = Field(
+        description="The `chunk_id`s the answer rests on, a subset of `sources`"
     )

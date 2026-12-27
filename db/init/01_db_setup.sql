@@ -143,6 +143,7 @@ CREATE TABLE "chat_answers" (
   "top_k" INTEGER,                             -- how many chunks the model was given, per search
   "candidates" INTEGER,                        -- how many the search ranked before cutting to top_k
   "steps" JSONB,                               -- the agent's tool calls and results, null in every other mode
+  "gate" JSONB,                                -- what the sufficiency gate decided and cost, null when it did not run
   "input_tokens" INTEGER,
   "output_tokens" INTEGER,
   "latency_ms" INTEGER,

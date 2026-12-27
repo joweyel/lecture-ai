@@ -89,6 +89,9 @@ class ChatAnswers(Base):
     # `none_as_null` so that None is SQL NULL: the default writes JSON null,
     # which `IS NULL` does not match and `jsonb_array_length` raises on
     steps: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+    # Null when the gate did not run. `none_as_null` as above
+    gate: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # The answer call only. The gate's own tokens are inside `gate`
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)

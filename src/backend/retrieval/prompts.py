@@ -12,7 +12,14 @@ logger = logging.getLogger(__name__)
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 # Every key a prompt file must define. A tuple because `lru_cache` hashes it
-REQUIRED_KEYS: tuple[str, ...] = ("system", "clarify", "rewrite", "title", "agent")
+REQUIRED_KEYS: tuple[str, ...] = (
+    "system",
+    "clarify",
+    "rewrite",
+    "title",
+    "agent",
+    "sufficiency",
+)
 
 
 @lru_cache
@@ -118,6 +125,17 @@ def agent_prompt() -> str:
         The prompt text.
     """
     return get_prompts()["agent"]
+
+
+def sufficiency_prompt() -> str:
+    """The system prompt for the gate that runs before generation.
+
+    Returns
+    -------
+    str
+        The prompt text.
+    """
+    return get_prompts()["sufficiency"]
 
 
 def variants() -> list[str]:

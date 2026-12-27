@@ -1,3 +1,4 @@
+import logging
 from time import perf_counter
 from typing import Any
 from uuid import UUID
@@ -12,22 +13,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.dependencies import CurrentUserId
 from config import settings
 from db.session import SessionDep
-from models.chat import ChatAnswers
+from models.chat import ChatAnswers, CitationDict
 from models.chunk import Chunks
 from models.conversation import Conversations
 from models.document import Documents
 from retrieval.agent import AgentRun, run_agent
-from retrieval.generate import generate
+from retrieval.generate import GateRun, generate, is_sufficient, refusal
 from retrieval.prompts import variants
 from retrieval.rag import RetrievalMode, SearchConfig, search
 from retrieval.rewrite import clarify_question, generate_title, normalize_query
 from schemas.chat import (
     ChatRequest,
     ChatResponse,
+    CitedAnswer,
     ConversationInfo,
     ConversationSource,
     ConversationTurn,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -144,9 +148,11 @@ async def ask(
 ) -> dict[str, Any]:
     """Answer a question from the user's own material.
 
-    Naive for now: retrieve, stuff the chunks into one prompt, generate. Every
-    answer is stored in `chat_answers` with the settings that produced it, so
-    the eval reads rows rather than re-running the pipeline.
+    Either the agent searches for itself, or one search feeds one prompt. With
+    `gate` the chunks are judged before the answer is written, and a question
+    they do not support is refused instead. Every answer is stored in
+    `chat_answers` with the settings that produced it, so the eval reads rows
+    rather than re-running the pipeline.
 
     Parameters
     ----------
@@ -156,16 +162,17 @@ async def ask(
         The ID of the current user.
     chat_request: ChatRequest
         The question, plus every optional lever: `conversation_id`,
-        `retrieval_mode`, `model`, `prompt_variant`, `normalize_query`,
-        `top_k`, `candidates` and the scope as `document_ids`, `edition_id`
-        or `course_id`.
+        `retrieval_mode`, `agentic`, `rerank`, `gate`, `model`, `temperature`,
+        `prompt_variant`, `normalize_query`, `top_k`, `candidates`, `run_tag`
+        and the scope as `document_ids`, `edition_id` or `course_id`.
 
     Returns
     -------
     dict[str, Any]
         The stored row's `id`, the `conversation_id` it belongs to, the answer,
-        the sources it was given in `[S1]` order, and the settings that
-        produced it: `retrieval_mode`, `model`, `prompt_variant`,
+        the sources it was given in `[S1]` order, the `citations` among them
+        the answer rests on, and the settings that produced it:
+        `retrieval_mode`, `agentic`, `model`, `temperature`, `prompt_variant`,
         `search_query`, `top_k` and `candidates`.
 
     Raises
@@ -224,6 +231,14 @@ async def ask(
     )
     # Only the agent has anything between the question and the answer
     steps: list[dict[str, Any]] | None = None
+    # The `[S1]` numbers the model used. Empty when the schema was rejected
+    cited: list[int] = []
+    # None stays when the gate refuses before `generate` runs: no answer call
+    # was made, so there is nothing to count
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    # What the gate decided, null when it did not run
+    gate: dict[str, Any] | None = None
     # What the request asked for, which the agentic branch overrides below
     prompt_variant: str = chat_request.prompt_variant
     normalized: bool = chat_request.normalize_query
@@ -249,10 +264,25 @@ async def ask(
         # searching at all, so the question stands in for the missing queries
         query = "; ".join(run.queries) or chat_request.question
         answer = run.answer
+        cited = run.citations
         chunks = run.chunks
         model = run.model
         input_tokens = run.input_tokens
         output_tokens = run.output_tokens
+        # After the fact, because the agent answers inside its own loop. The
+        # citations go with the answer they belonged to
+        if chat_request.gate:
+            gate_run: GateRun = await is_sufficient(
+                chat_request.question,
+                chunks,
+                chat_request.model,
+                temperature,
+                history=history,
+            )
+            gate = gate_run.as_row()
+            if not gate_run.verdict.sufficient:
+                answer = refusal(chat_request.question)
+                cited = []
 
     else:
         if history:
@@ -269,27 +299,63 @@ async def ask(
             edition_id=chat_request.edition_id,
             course_id=chat_request.course_id,
         )
-        response: AIMessage = await generate(
-            chat_request.question,
-            chunks,
-            chat_request.prompt_variant,
-            chat_request.model,
-            temperature,
-            history=history,
-        )
-        answer = str(response.content)
-        # normalized across providers, unlike `response_metadata["token_usage"]`
-        usage: UsageMetadata | dict[str, int] = response.usage_metadata or {}
-        input_tokens = usage.get("input_tokens")
-        output_tokens = usage.get("output_tokens")
-        # what answered, not what was asked for: `gpt-4o-mini-2024-07-18`
-        model = response.response_metadata.get(
-            "model_name", chat_request.model or settings.CHAT_MODEL
-        )
+        # Before `generate`, so a refused question pays for one call, not two
+        gated: bool = False
+        if chat_request.gate:
+            gate_run = await is_sufficient(
+                chat_request.question,
+                chunks,
+                chat_request.model,
+                temperature,
+                history=history,
+            )
+            gate = gate_run.as_row()
+            gated = not gate_run.verdict.sufficient
+
+        if gated:
+            answer = refusal(chat_request.question)
+            model = chat_request.model or settings.CHAT_MODEL
+        else:
+            result: dict[str, Any] = await generate(
+                chat_request.question,
+                chunks,
+                chat_request.prompt_variant,
+                chat_request.model,
+                temperature,
+                history=history,
+            )
+            response: AIMessage = result["raw"]
+            parsed: CitedAnswer | None = result["parsed"]
+            if parsed is None:
+                # Schema rejected. The text is still in the raw message
+                logger.warning(f"ask: schema rejected, {result['parsing_error']}")
+                answer = str(response.content)
+            else:
+                answer = parsed.answer
+                cited = parsed.citations
+            # normalized across providers, unlike `response_metadata["token_usage"]`
+            usage: UsageMetadata | dict[str, int] = response.usage_metadata or {}
+            input_tokens = usage.get("input_tokens")
+            output_tokens = usage.get("output_tokens")
+            # what answered, not what was asked for: `gpt-4o-mini-2024-07-18`
+            model = response.response_metadata.get(
+                "model_name", chat_request.model or settings.CHAT_MODEL
+            )
 
     latency_ms = int((perf_counter() - started) * 1000)
     # `search` returns early for RetrievalMode.NONE, so no rerank ran there
     reranked: bool = cfg.rerank and cfg.mode is not RetrievalMode.NONE
+
+    # `[S1]` is a position in `chunks`, so it resolves here or nowhere. An out
+    # of range number names a source that was never sent, and is dropped
+    citations: list[CitationDict] = [
+        {
+            "chunk_id": str(chunks[number - 1].chunk_id),
+            "pages": chunks[number - 1].pages,
+        }
+        for number in sorted(set(cited))
+        if 1 <= number <= len(chunks)
+    ]
 
     row = ChatAnswers(
         user_id=user_id,
@@ -304,8 +370,14 @@ async def ask(
         prompt_variant=prompt_variant,
         normalize_query=normalized,
         rerank=reranked,
+        # From `cfg`, not the request: the clamped values are what ran
+        top_k=cfg.top_k,
+        candidates=cfg.candidates,
+        run_tag=chat_request.run_tag,
         retrieved_chunk_ids=[chunk.chunk_id for chunk in chunks],
+        citations=citations,
         steps=steps,
+        gate=gate,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         latency_ms=latency_ms,
@@ -326,6 +398,7 @@ async def ask(
         "top_k": cfg.top_k,
         "candidates": cfg.candidates,
         "sources": chunks,
+        "citations": [citation["chunk_id"] for citation in citations],
     }
 
 
@@ -386,7 +459,8 @@ async def read_conversation(
     -------
     list[ConversationTurn]
         Every turn, oldest first, so a client can repaint the chat in order,
-        each carrying the chunks its answer was given.
+        each carrying the chunks its answer was given and which of them it
+        cited.
 
     Raises
     ------
@@ -399,6 +473,7 @@ async def read_conversation(
             ChatAnswers.answer,
             ChatAnswers.created_at,
             ChatAnswers.retrieved_chunk_ids,
+            ChatAnswers.citations,
         )
         .where(
             ChatAnswers.conversation_id == conversation_id,
@@ -453,6 +528,7 @@ async def read_conversation(
                 for chunk_id in answer.retrieved_chunk_ids
                 if chunk_id in by_id
             ],
+            citations=[citation["chunk_id"] for citation in answer.citations],
         )
         for answer in answers
     ]

@@ -1,6 +1,8 @@
 import logging
 from collections.abc import Sequence
+from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 
 from langchain_core.messages import (
     AIMessage,
@@ -11,10 +13,71 @@ from langchain_core.messages import (
 from langchain_openai import ChatOpenAI
 
 from config import settings
-from retrieval.prompts import system_prompt
+from ingestion.language import detect_language
+from models.enums import Lang
+from retrieval.prompts import sufficiency_prompt, system_prompt
 from retrieval.rag import RetrievedChunk
+from schemas.chat import CitedAnswer, Sufficiency
 
 logger = logging.getLogger(__name__)
+
+# `Lang` holds the ISO code, and "Reply in de" asks more of the model than
+# "Reply in German" does
+LANGUAGE_NAMES: dict[Lang, str] = {Lang.DE: "German", Lang.EN: "English"}
+
+# What `refusal` returns. A fixed string, so the gate's decision reaches the
+# user in the same words every time
+REFUSALS: dict[Lang, str] = {
+    Lang.DE: "Dazu steht nichts im Material.",
+    Lang.EN: "There is nothing about that in the material.",
+}
+
+
+def language_note(question: str) -> str:
+    """Name the question's language, to be appended to the question.
+
+    Every system prompt already asks for the language of the question, and the
+    16 December runs show that holding for four answers of five. Detecting it
+    with `lingua` and stating it outright leaves the model nothing to infer.
+
+    Parameters
+    ----------
+    question : str
+        The question as the user typed it.
+
+    Returns
+    -------
+    str
+        A note to append, or an empty string when `lingua` could not decide,
+        which leaves the prompt's own instruction in charge.
+    """
+    language: Lang | None = detect_language(question)
+    if language not in LANGUAGE_NAMES:
+        logger.info(f"language_note: undecided for {question[:40]!r}")
+        return ""
+    return (
+        f"\n\n[Reply in {LANGUAGE_NAMES[language]}. Keep code, identifiers, "
+        "document titles and the [S1] labels as they are.]"
+    )
+
+
+def refusal(question: str) -> str:
+    """The text returned when the gate finds the chunks insufficient.
+
+    Written here rather than asked of the model, so the wording cannot be
+    argued with. `lingua` picks the language, falling back to English.
+
+    Parameters
+    ----------
+    question : str
+        The question as the user typed it.
+
+    Returns
+    -------
+    str
+        One sentence, in the question's language where it was detected.
+    """
+    return REFUSALS.get(detect_language(question) or Lang.EN, REFUSALS[Lang.EN])
 
 
 @lru_cache
@@ -77,6 +140,113 @@ def build_context(chunks: Sequence[RetrievedChunk], start: int = 1) -> str:
     return "\n\n".join(blocks)
 
 
+@dataclass(frozen=True, slots=True)
+class GateRun:
+    """The gate's verdict and what asking for it cost.
+
+    Attributes
+    ----------
+    verdict : Sufficiency
+        Whether the sources support an answer, and the reason.
+    input_tokens : int | None
+        Prompt tokens the judge consumed. None when no call was made.
+    output_tokens : int | None
+        Tokens the judge produced. None when no call was made.
+    """
+
+    verdict: Sufficiency
+    input_tokens: int | None
+    output_tokens: int | None
+
+    def as_row(self) -> dict[str, Any]:
+        """Flatten this run into the `chat_answers.gate` column.
+
+        Returns
+        -------
+        dict[str, Any]
+            The verdict, its reason, and both token counts.
+        """
+        return {
+            "sufficient": self.verdict.sufficient,
+            "reason": self.verdict.reason,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+        }
+
+
+async def is_sufficient(
+    question: str,
+    chunks: Sequence[RetrievedChunk],
+    model: str | None = None,
+    temperature: float | None = None,
+    history: list[tuple[str, str]] | None = None,
+) -> GateRun:
+    """Decide whether the retrieved chunks support an answer.
+
+    Runs between retrieval and generation, and takes the same inputs
+    `generate` does, so both judge the same thing. The chunks go through
+    `build_context`, which is what the answerer sees.
+
+    Parameters
+    ----------
+    question : str
+        The question, as the user asked it.
+    chunks : Sequence[RetrievedChunk]
+        The retrieved chunks, best first.
+    model : str | None
+        Which chat model judges. None falls back to `CHAT_MODEL`.
+    temperature : float | None
+        How it samples. None falls back to `CHAT_TEMPERATURE`.
+    history : list[tuple[str, str]] | None
+        Earlier `(question, answer)` pairs, oldest first. Needed because a
+        follow-up like "and how does that differ?" names its subject only in
+        the turn before it.
+
+    Returns
+    -------
+    GateRun
+        The verdict, its reason, and the tokens the judge used. Empty chunks
+        return False without a model call, and so without token counts.
+    """
+    if not chunks:
+        return GateRun(
+            verdict=Sufficiency(reason="Nothing was retrieved.", sufficient=False),
+            input_tokens=None,
+            output_tokens=None,
+        )
+
+    messages: list[BaseMessage] = [SystemMessage(sufficiency_prompt())]
+    # Without their sources, matching `generate`: re-sending those chunks would
+    # grow the prompt by `top_k` blocks per exchange
+    for previous_question, previous_answer in history or []:
+        messages += [HumanMessage(previous_question), AIMessage(previous_answer)]
+    messages.append(
+        HumanMessage(f"Sources:\n\n{build_context(chunks)}\n\nQuestion: {question}")
+    )
+    # `include_raw`, as in `generate`: without it the call returns only the
+    # verdict, and the gate's own token counts are lost
+    judge = get_chat_model(model, temperature).with_structured_output(
+        Sufficiency, include_raw=True
+    )
+    result: dict[str, Any] = await judge.ainvoke(messages)
+    raw: AIMessage = result["raw"]
+    verdict: Sufficiency | None = result["parsed"]
+    if verdict is None:
+        # Schema rejected. Refuse rather than answer, since nothing judged it
+        logger.warning(f"is_sufficient: schema rejected, {result['parsing_error']}")
+        verdict = Sufficiency(reason="The verdict could not be read.", sufficient=False)
+    usage: dict[str, int] = raw.usage_metadata or {}
+    logger.info(
+        f"is_sufficient: {verdict.sufficient} over {len(chunks)} chunks, "
+        f"{verdict.reason}"
+    )
+    return GateRun(
+        verdict=verdict,
+        input_tokens=usage.get("input_tokens"),
+        output_tokens=usage.get("output_tokens"),
+    )
+
+
 async def generate(
     question: str,
     chunks: Sequence[RetrievedChunk],
@@ -84,7 +254,7 @@ async def generate(
     model: str | None = None,
     temperature: float | None = None,
     history: list[tuple[str, str]] | None = None,
-) -> AIMessage:
+) -> dict[str, Any]:
     """Answer a question from the retrieved chunks.
 
     Parameters
@@ -107,10 +277,12 @@ async def generate(
 
     Returns
     -------
-    AIMessage
-        The answer with inline `[S1]` labels in `content`, the token counts in
-        `usage_metadata`, and the model snapshot and `finish_reason` in
-        `response_metadata`. The caller stores what it needs.
+    dict[str, Any]
+        `parsed` is the `CitedAnswer`, holding the answer text with its inline
+        `[S1]` labels and the source numbers it used. `raw` is the `AIMessage`,
+        carrying the token counts in `usage_metadata` and the model snapshot in
+        `response_metadata`. `parsing_error` is set when the model returned
+        something the schema rejected, in which case `parsed` is None.
 
     Raises
     ------
@@ -123,5 +295,14 @@ async def generate(
     # would grow the prompt by `top_k` blocks for every exchange
     for previous_question, previous_answer in history or []:
         messages += [HumanMessage(previous_question), AIMessage(previous_answer)]
-    messages.append(HumanMessage(f"Sources:\n\n{context}\n\nQuestion: {question}"))
-    return await get_chat_model(model, temperature).ainvoke(messages)
+    messages.append(
+        HumanMessage(
+            f"Sources:\n\n{context}\n\nQuestion: {question}{language_note(question)}"
+        )
+    )
+    # `include_raw`: without it the call returns only the parsed object, and
+    # the token counts and the model snapshot live on the raw message
+    structured = get_chat_model(model, temperature).with_structured_output(
+        CitedAnswer, include_raw=True
+    )
+    return await structured.ainvoke(messages)

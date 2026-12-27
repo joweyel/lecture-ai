@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # AI settings
     OPENAI_API_KEY: str | None = None
     EMBEDDING_PROVIDER: str = "openai"  # or "local" / "hf"
-    EMBEDDING_MODEL: str = "text-embedding-3-small"  # local:"BAAI/bge-m3"
+    EMBEDDING_MODEL: str = "text-embedding-3-large"  # local:"BAAI/bge-m3"
     EMBEDDING_DIMENSIONS: int = 1024
     EMBEDDING_BATCH_SIZE: int = 256
 

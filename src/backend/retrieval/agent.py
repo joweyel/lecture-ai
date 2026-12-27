@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain.tools import ToolRuntime
 from langchain_core.messages import (
     AIMessage,
@@ -17,9 +18,10 @@ from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
-from retrieval.generate import build_context, get_chat_model
+from retrieval.generate import build_context, get_chat_model, language_note
 from retrieval.prompts import agent_prompt
 from retrieval.rag import RetrievedChunk, SearchConfig, search
+from schemas.chat import CitedAnswer
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +68,10 @@ class AgentRun:
     Attributes
     ----------
     answer : str
-        The final message's text, and the only part that is rendered.
+        The answer text, and the only part that is rendered.
+    citations : list[int]
+        The `[S1]` numbers the answer used. Empty when the schema was
+        rejected or nothing was cited.
     chunks : list[RetrievedChunk]
         Every chunk the model was given, in label order.
     queries : list[str]
@@ -81,6 +86,7 @@ class AgentRun:
     """
 
     answer: str
+    citations: list[int]
     chunks: list[RetrievedChunk]
     queries: list[str]
     input_tokens: int | None
@@ -166,14 +172,27 @@ async def search_material(
 
     context.queries.append(query)
 
+    # A chunk an earlier search returned keeps its first label instead of
+    # being sent again under a second one
+    seen: set[UUID] = {chunk.chunk_id for chunk in context.collected}
+    fresh: list[RetrievedChunk] = [c for c in chunks if c.chunk_id not in seen]
+
     # Labels continue where the last search stopped, so two searches cannot
     # both hand out `[S1]` and leave a citation pointing at the wrong page
     start: int = len(context.collected) + 1
-    context.collected.extend(chunks)
+    context.collected.extend(fresh)
 
-    logger.info(f"search_material: {query!r} -> {len(chunks)} chunks from [S{start}]")
-    text: str = build_context(chunks, start=start) or "Nothing found for that query."
-    return text, as_artifact(chunks)
+    logger.info(
+        f"search_material: {query!r} -> {len(fresh)} new of {len(chunks)} "
+        f"from [S{start}]"
+    )
+    if not chunks:
+        text: str = "Nothing found for that query."
+    elif not fresh:
+        text = "Nothing new. The sources you already have are the best matches."
+    else:
+        text = build_context(fresh, start=start)
+    return text, as_artifact(fresh)
 
 
 @lru_cache
@@ -202,6 +221,16 @@ def get_agent(
         tools=[search_material],
         system_prompt=agent_prompt(),
         context_schema=AgentContext,
+        # The prompt's three search cap, enforced rather than requested. Not
+        # `exit_behavior="end"`: that jump is read before `structured_response`
+        # is set, so the run would return without a `CitedAnswer`
+        middleware=[
+            ToolCallLimitMiddleware(
+                tool_name="search_material", run_limit=3, exit_behavior="continue"
+            )
+        ],
+        # Same schema as `generate`
+        response_format=CitedAnswer,
     )
 
 
@@ -256,7 +285,9 @@ async def run_agent(
     messages: list[BaseMessage] = []
     for previous_question, previous_answer in history or []:
         messages += [HumanMessage(previous_question), AIMessage(previous_answer)]
-    messages.append(HumanMessage(question))
+    # The note is part of the state, so it is in front of the model on every
+    # call of the run and not only the first one
+    messages.append(HumanMessage(question + language_note(question)))
 
     result = await get_agent(model, temperature).ainvoke(
         {"messages": messages}, context=context
@@ -276,12 +307,17 @@ async def run_agent(
     # The loop ends when the model answers without asking for a tool, so the
     # last message is the answer and everything before it is working notes
     final: BaseMessage = produced[-1]
+    # None when the reply did not fit the schema
+    structured: CitedAnswer | None = result.get("structured_response")
+    if structured is None:
+        logger.warning("run_agent: no structured response, using the raw text")
     logger.info(
         f"run_agent: {len(context.queries)} searches, "
         f"{len(context.collected)} chunks, {input_tokens + output_tokens} tokens"
     )
     return AgentRun(
-        answer=str(final.content),
+        answer=structured.answer if structured else str(final.content),
+        citations=structured.citations if structured else [],
         chunks=context.collected,
         queries=context.queries,
         input_tokens=input_tokens or None,

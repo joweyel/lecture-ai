@@ -15,6 +15,7 @@ from langchain_core.messages import (
 )
 from langchain_core.tools import tool
 from langgraph.graph.state import CompiledStateGraph
+from langsmith import traceable
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
@@ -234,6 +235,7 @@ def get_agent(
     )
 
 
+@traceable
 async def run_agent(
     session: AsyncSession,
     user_id: UUID,

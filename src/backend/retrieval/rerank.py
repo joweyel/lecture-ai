@@ -8,6 +8,7 @@ from dataclasses import replace
 from functools import lru_cache
 
 import torch
+from langsmith import traceable
 from sentence_transformers import CrossEncoder
 
 from config import settings
@@ -65,6 +66,7 @@ def get_reranker(model: str | None = None) -> CrossEncoder:
     return CrossEncoder(name, device=device, model_kwargs={"torch_dtype": dtype})
 
 
+@traceable(run_type="retriever")
 async def rerank(
     query: str,
     chunks: list[RetrievedChunk],

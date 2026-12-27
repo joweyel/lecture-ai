@@ -11,6 +11,7 @@ from langchain_core.messages import (
     SystemMessage,
 )
 from langchain_openai import ChatOpenAI
+from langsmith import traceable
 
 from config import settings
 from ingestion.language import detect_language
@@ -174,6 +175,7 @@ class GateRun:
         }
 
 
+@traceable
 async def is_sufficient(
     question: str,
     chunks: Sequence[RetrievedChunk],
@@ -247,6 +249,7 @@ async def is_sufficient(
     )
 
 
+@traceable
 async def generate(
     question: str,
     chunks: Sequence[RetrievedChunk],

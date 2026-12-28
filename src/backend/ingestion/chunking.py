@@ -179,6 +179,40 @@ def chunk_pages(chunk: DocChunk) -> list[int]:
     return page_numbers
 
 
+class _LenientEncoding:
+    """A tiktoken encoding that reads special token strings as ordinary text.
+
+    `HybridChunker` passes the raw encoding to `semchunk`, which calls
+    `encode` on it directly, so the leniency has to sit on the object rather
+    than on the caller.
+    """
+
+    def __init__(self, encoding: tiktoken.Encoding) -> None:
+        self._encoding = encoding
+
+    def encode(self, text: str, **kwargs: Any) -> list[int]:
+        kwargs.setdefault("disallowed_special", ())
+        return self._encoding.encode(text, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._encoding, name)
+
+
+class LenientTokenizer(OpenAITokenizer):
+    """Counts tokens without rejecting text that contains a special token.
+
+    A book about tokenizers prints `<|endoftext|>` as an example. tiktoken
+    refuses to encode that by default, which fails the whole document.
+    `chunk_markdown` does the same thing directly, at its own `count`.
+    """
+
+    def count_tokens(self, text: str) -> int:
+        return len(self.tokenizer.encode(text, disallowed_special=()))
+
+    def get_tokenizer(self) -> Any:
+        return _LenientEncoding(self.tokenizer)
+
+
 def chunk_document_hybrid(
     doc: DoclingDocument,
     max_tokens: int = 512,  # TODO: experiment with this value
@@ -211,7 +245,7 @@ def chunk_document_hybrid(
         document's own contents pages and empty chunks are left out, so the
         count is lower than what the chunker produced.
     """
-    tokenizer = OpenAITokenizer(
+    tokenizer = LenientTokenizer(
         tokenizer=tiktoken.encoding_for_model(embedding_model),
         max_tokens=max_tokens,
     )

@@ -19,6 +19,10 @@ RUN docling-tools models download layout
 # Downloads model when building container (2.2 GB)
 RUN python -c "from sentence_transformers import CrossEncoder; CrossEncoder('BAAI/bge-reranker-v2-m3')"
 
+# Where `docling-tools models download` wrote. Without this docling ignores
+# that directory and reads the HuggingFace cache, which holds no weights
+ENV DOCLING_ARTIFACTS_PATH=/root/.cache/docling/models
+
 # The models are in the image. Without this every load asks the Hub first
 ENV HF_HUB_OFFLINE=1
 

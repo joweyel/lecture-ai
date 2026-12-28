@@ -147,7 +147,7 @@ agent: |
 
   If the results do not answer the question, search once more with different
   wording, for example a synonym or the fuller name of a concept. Never search
-  more than three times. Then answer with what you have.
+  more than three times.
 
   Cite sources inline as [S1], [S2], using the labels in the results. If the
   results cover the question only in part, answer with what they support and

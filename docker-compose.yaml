@@ -31,7 +31,10 @@ services:
     environment:
       - BACKEND_URL=http://backend:5000
     depends_on:
-      - backend
+      # Not the short form: that waits for the container to start, not for
+      # the api to answer, so every reference call raced it and failed
+      backend:
+        condition: service_healthy
 
   backend:
     build: ./src/backend
@@ -51,6 +54,15 @@ services:
         condition: service_healthy
         restart: true
       # - frontend
+    healthcheck:
+      # The image carries neither curl nor wget, so python makes the request.
+      # `start_period` covers the model load under WARM_MODELS, about two
+      # minutes, during which a failure does not count against `retries`
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 150s
   db:
     # ParadeDB: Postgres 18 with pg_search for BM25, pgvector included
     image: paradedb/paradedb:0.28.0-pg18

@@ -72,21 +72,43 @@ def get_list(path: str) -> list[dict]:
     """GET a collection. Empty list on any failure, with the reason shown."""
     try:
         response = api("GET", path)
-    except requests.RequestException as exc:
-        st.sidebar.error(f"Backend unreachable: {exc}")
+    except requests.RequestException:
+        # One line, not one per call: every reference call fails together
+        # when the backend is still starting
+        if not st.session_state.get("unreachable_shown"):
+            st.session_state["unreachable_shown"] = True
+            st.sidebar.error("Backend unreachable. It may still be starting.")
         return []
     if response.status_code != 200:
         st.sidebar.error(f"GET {path} returned {response.status_code}")
         return []
+    # Armed again, so a backend that drops later still reports once
+    st.session_state["unreachable_shown"] = False
     return response.json()
 
 
 def detail_of(response: requests.Response) -> str:
     """The `detail` field of an error body, or the raw text when there is none."""
     try:
-        return response.json().get("detail", response.text)
+        detail = response.json().get("detail", response.text)
     except ValueError:
         return response.text
+    # A 422 is a list of per-field errors, not a string. `loc` starts with
+    # where the value came from, "body" or "query", which says nothing to a
+    # reader, so the first entry is dropped
+    if isinstance(detail, list):
+        parts: list[str] = []
+        for item in detail:
+            field = ".".join(str(p) for p in item.get("loc", [])[1:])
+            parts.append(f"{field}: {item.get('msg', '')}")
+        return "; ".join(parts)
+    return str(detail)
+
+
+# `st.rerun()` discards whatever the current run wrote, so a success message
+# shown before it never reaches the screen. Queue it and paint it after
+if flash := st.session_state.pop("flash", None):
+    st.toast(flash, icon="✅")
 
 
 # --------------------------------------------------------------------------
@@ -121,9 +143,14 @@ for e in editions:
 # Which document sits in which edition. One request per edition, which is fine
 # at this scale and would need a backend filter once it is not
 assignment: dict[str, dict] = {}
+# Which weeks an edition actually has material in, so the picker offers those
+# and not a fixed 1 to 14
+weeks_of: dict[str, set[int]] = {}
 for edition in editions:
     for link in get_list(f"/editions/{edition['id']}/documents"):
         assignment[link["document_id"]] = {**link, "edition_id": edition["id"]}
+        if link["week"]:
+            weeks_of.setdefault(edition["id"], set()).add(link["week"])
 
 # --------------------------------------------------------------------------
 # Sidebar, part one: upload
@@ -190,6 +217,7 @@ if st.sidebar.button("Upload", disabled=uploaded is None, width="stretch"):
     )
     if response.status_code == 201:
         st.session_state["watch_id"] = response.json()["id"]
+        st.session_state["flash"] = f"Uploaded {form['title']}"
         st.rerun()
     else:
         st.sidebar.error(f"{response.status_code}: {detail_of(response)}")
@@ -206,42 +234,60 @@ with st.sidebar.expander("Courses and editions"):
     with st.form("new_university", clear_on_submit=True):
         university_name = st.text_input("University name")
         if st.form_submit_button("Create university", width="stretch"):
-            response = api("POST", "/universities", json={"name": university_name})
-            if response.status_code == 201:
-                st.rerun()
+            name = university_name.strip()
+            if not name:
+                st.warning("A university needs a name.")
             else:
-                st.error(f"{response.status_code}: {detail_of(response)}")
+                response = api("POST", "/universities", json={"name": name})
+                if response.status_code == 201:
+                    st.session_state["flash"] = f"Created university {name}"
+                    st.rerun()
+                else:
+                    st.error(f"{response.status_code}: {detail_of(response)}")
 
     with st.form("new_course", clear_on_submit=True):
         course_name = st.text_input("Course name")
         course_code = st.text_input("Code", placeholder="optional")
+        # `index=None`, so nothing is preselected. The default of 0 would
+        # silently attach the course to whichever university comes first
         course_university = st.selectbox(
             "University",
             list(university_names),
+            index=None,
+            placeholder="Choose a university",
             format_func=lambda i: university_names[i],
             disabled=not university_names,
         )
         if st.form_submit_button(
             "Create course", width="stretch", disabled=not university_names
         ):
-            response = api(
-                "POST",
-                "/courses",
-                json={
-                    "name": course_name,
-                    "code": course_code or None,
-                    "university_id": course_university,
-                },
-            )
-            if response.status_code == 201:
-                st.rerun()
+            name = course_name.strip()
+            if course_university is None:
+                st.warning("Pick a university.")
+            elif not name:
+                st.warning("A course needs a name.")
             else:
-                st.error(f"{response.status_code}: {detail_of(response)}")
+                response = api(
+                    "POST",
+                    "/courses",
+                    json={
+                        "name": name,
+                        "code": course_code.strip() or None,
+                        "university_id": course_university,
+                    },
+                )
+                if response.status_code == 201:
+                    st.session_state["flash"] = f"Created course {name}"
+                    st.rerun()
+                else:
+                    st.error(f"{response.status_code}: {detail_of(response)}")
 
     with st.form("new_edition", clear_on_submit=True):
         edition_course = st.selectbox(
             "Course",
             list(course_names),
+            index=None,
+            placeholder="Choose a course",
             format_func=lambda i: course_names[i],
             disabled=not course_names,
         )
@@ -253,19 +299,27 @@ with st.sidebar.expander("Courses and editions"):
         if st.form_submit_button(
             "Create edition", width="stretch", disabled=not course_names
         ):
-            response = api(
-                "POST",
-                f"/courses/{edition_course}/editions",
-                json={
-                    "year": int(edition_year),
-                    "season": edition_season,
-                    "lecturer": edition_lecturer or None,
-                },
-            )
-            if response.status_code == 201:
-                st.rerun()
+            # Only the course needs a guard: year and season always have one
+            if edition_course is None:
+                st.warning("Pick a course.")
             else:
-                st.error(f"{response.status_code}: {detail_of(response)}")
+                response = api(
+                    "POST",
+                    f"/courses/{edition_course}/editions",
+                    json={
+                        "year": int(edition_year),
+                        "season": edition_season,
+                        "lecturer": edition_lecturer.strip() or None,
+                    },
+                )
+                if response.status_code == 201:
+                    st.session_state["flash"] = (
+                        f"Created {enum_label(edition_season)} {int(edition_year)} "
+                        f"for {course_names[edition_course]}"
+                    )
+                    st.rerun()
+                else:
+                    st.error(f"{response.status_code}: {detail_of(response)}")
 
 # --------------------------------------------------------------------------
 # Sidebar, part three: status of one document
@@ -492,7 +546,8 @@ else:
     def status_panel() -> None:
         """Poll the status endpoint without rerunning the rest of the page."""
         document_id = st.session_state.get("watch_id")
-        if document_id is None:
+        # A stale key would otherwise 422 every two seconds
+        if document_id not in labels:
             return
         try:
             response = api("GET", f"/documents/{document_id}/status")
@@ -634,6 +689,7 @@ with st.sidebar.expander("Retrieval", expanded=False):
     course_scope: str | None = None
     edition_scope: str | None = None
     document_scope: list[str] = []
+    week_scope: list[int] = []
 
     if scope_mode == "Course":
         course_scope = st.selectbox(
@@ -647,6 +703,20 @@ with st.sidebar.expander("Retrieval", expanded=False):
             [None, *of_course],
             format_func=lambda eid: of_course[eid] if eid else "All editions",
             help="Material assigned to no edition is never in scope here",
+        )
+        # A week number only means something inside one edition, so without a
+        # chosen edition this offers every week of the course and matches that
+        # week in all of them
+        offered: set[int] = (
+            weeks_of.get(edition_scope, set())
+            if edition_scope
+            else {w for eid in of_course for w in weeks_of.get(eid, set())}
+        )
+        week_scope = st.multiselect(
+            "Weeks",
+            sorted(offered),
+            format_func=lambda week: f"Week {week}",
+            help="Empty searches every week",
         )
     elif scope_mode == "Documents":
         ready = [d for d in documents if d["status"] == "done"]
@@ -849,6 +919,7 @@ if question:
                     "document_ids": document_scope or None,
                     "edition_id": edition_scope,
                     "course_id": course_scope,
+                    "weeks": week_scope or None,
                 },
             )
         except requests.RequestException as exc:

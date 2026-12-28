@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from models.enums import SourceType
+
 
 class Sufficiency(BaseModel):
     """Whether the sources support an answer. Not the answer itself.
@@ -66,25 +68,80 @@ class CitedAnswer(BaseModel):
     )
 
 
-class ChatRequest(BaseModel):
+class RetrievalParams(BaseModel):
+    """The fields that decide which chunks a question retrieves.
+
+    `/search` and `/chat` both inherit these, so a field added here appears
+    on both. Fields that only change the answer belong on `ChatRequest`.
+    """
+
+    question: str = Field(min_length=1, max_length=2000, description="The question")
+    retrieval_mode: Literal["none", "dense", "keyword", "hybrid"] = Field(
+        "dense",
+        description="How a search ranks. `none` skips retrieval and is the baseline",
+    )
+    normalize_query: bool = Field(
+        True, description="Rewrite the question into a search query before embedding"
+    )
+    top_k: int | None = Field(
+        None, ge=1, le=50, description="How many chunks to give the model"
+    )
+    candidates: int | None = Field(
+        None, ge=1, le=200, description="How many rows the search ranks before top_k"
+    )
+    rerank: bool = Field(
+        False, description="Rescore the candidates with a cross encoder before top_k"
+    )
+    document_ids: list[UUID] | None = Field(
+        None, description="Restrict retrieval to these documents. None searches all"
+    )
+    edition_id: UUID | None = Field(
+        None, description="Restrict retrieval to one lecture edition's material"
+    )
+    course_id: UUID | None = Field(
+        None, description="Restrict retrieval to every edition of one course"
+    )
+    weeks: list[int] | None = Field(
+        None,
+        description=(
+            "Restrict retrieval to these weeks. A week number only means "
+            "something within an edition, so on its own this matches that "
+            "week of every edition. Send `course_id` or `edition_id` to "
+            "narrow it"
+        ),
+    )
+
+
+class SearchRequest(RetrievalParams):
+    """What a client sends to retrieve chunks without generating an answer.
+
+    Used by the eval's retrieval runs, which need the ranked chunks and not
+    an answer.
+    """
+
+    source_types: list[SourceType] | None = Field(
+        None,
+        description=(
+            "Restrict retrieval to these kinds of material. None searches every kind"
+        ),
+    )
+
+
+class ChatRequest(RetrievalParams):
     """What a client sends to ask a question.
 
     Every variant of the pipeline is a field here rather than a separate
     endpoint, so the same question can be run under different settings and
-    the results compared from the stored rows.
+    the results compared from the stored rows. The retrieval fields are on
+    `RetrievalParams`.
     """
 
-    question: str = Field(min_length=1, max_length=2000, description="The question")
     conversation_id: UUID | None = Field(
         None,
         description=(
             "The conversation this turn belongs to, as returned by a previous "
             "answer. None starts a new one"
         ),
-    )
-    retrieval_mode: Literal["none", "dense", "keyword", "hybrid"] = Field(
-        "dense",
-        description="How a search ranks. `none` skips retrieval and is the baseline",
     )
     agentic: bool = Field(
         False,
@@ -103,18 +160,6 @@ class ChatRequest(BaseModel):
     prompt_variant: str = Field(
         "permissive", description="Which answer prompt to use, see `PROMPTS_FILE`"
     )
-    normalize_query: bool = Field(
-        True, description="Rewrite the question into a search query before embedding"
-    )
-    top_k: int | None = Field(
-        None, ge=1, le=50, description="How many chunks to give the model"
-    )
-    candidates: int | None = Field(
-        None, ge=1, le=200, description="How many rows the search ranks before top_k"
-    )
-    rerank: bool = Field(
-        False, description="Rescore the candidates with a cross encoder before top_k"
-    )
     gate: bool = Field(
         True,
         description=(
@@ -122,15 +167,6 @@ class ChatRequest(BaseModel):
             "instead of answering when they do not. The eval turns this off "
             "for its ungated baseline"
         ),
-    )
-    document_ids: list[UUID] | None = Field(
-        None, description="Restrict retrieval to these documents. None searches all"
-    )
-    edition_id: UUID | None = Field(
-        None, description="Restrict retrieval to one lecture edition's material"
-    )
-    course_id: UUID | None = Field(
-        None, description="Restrict retrieval to every edition of one course"
     )
     run_tag: str | None = Field(
         None,

@@ -42,7 +42,7 @@ class AgentContext:
         Scoped on in every search. Never an argument the model can pass.
     cfg : SearchConfig
         `top_k`, `candidates` and `rerank` as the request set them.
-    document_ids, edition_id, course_id
+    document_ids, edition_id, course_id, weeks
         The scope the user chose. The model cannot widen it.
     collected : list[RetrievedChunk]
         Every chunk handed to the model, in label order, across all searches.
@@ -58,6 +58,7 @@ class AgentContext:
     document_ids: list[UUID] | None = None
     edition_id: UUID | None = None
     course_id: UUID | None = None
+    weeks: list[int] | None = None
     collected: list[RetrievedChunk] = field(default_factory=list)
     queries: list[str] = field(default_factory=list)
 
@@ -169,6 +170,7 @@ async def search_material(
         document_ids=context.document_ids,
         edition_id=context.edition_id,
         course_id=context.course_id,
+        weeks=context.weeks,
     )
 
     context.queries.append(query)
@@ -244,6 +246,7 @@ async def run_agent(
     document_ids: list[UUID] | None = None,
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
+    weeks: list[int] | None = None,
     history: list[tuple[str, str]] | None = None,
     carried: list[RetrievedChunk] | None = None,
     model: str | None = None,
@@ -262,7 +265,7 @@ async def run_agent(
         rewritten first: choosing what to search for is the model's job here.
     cfg : SearchConfig
         Used as given by every search the model makes, `mode` included.
-    document_ids, edition_id, course_id
+    document_ids, edition_id, course_id, weeks
         The scope the user chose.
     history : list[tuple[str, str]] | None
         Earlier question and answer pairs, oldest first.
@@ -286,6 +289,7 @@ async def run_agent(
         document_ids=document_ids,
         edition_id=edition_id,
         course_id=course_id,
+        weeks=weeks,
         # Seeded, so the first search labels from `[S{len(carried) + 1}]` and
         # a carried chunk found again keeps the number it already has
         collected=list(carried or []),

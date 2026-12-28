@@ -31,6 +31,7 @@ from retrieval.rag import (
     RetrievedChunk,
     SearchConfig,
     chunks_by_id,
+    config_for,
     search,
 )
 from retrieval.rewrite import clarify_question, generate_title, normalize_query
@@ -258,14 +259,10 @@ async def ask(
             detail="agentic needs something to search: retrieval_mode cannot be none",
         )
 
-    # SearchConfig has slots, so the default lives on an instance, not the class
-    top_k: int = chat_request.top_k or SearchConfig().top_k
-    candidates: int = chat_request.candidates or max(2 * top_k, 20)
-    cfg = SearchConfig(
-        top_k=top_k,
-        # `search` rejects candidates below top_k, so clamp rather than 500
-        candidates=max(candidates, top_k),
-        mode=RetrievalMode(chat_request.retrieval_mode),
+    cfg: SearchConfig = config_for(
+        top_k=chat_request.top_k,
+        candidates=chat_request.candidates,
+        mode=chat_request.retrieval_mode,
         rerank=chat_request.rerank,
     )
     # Titling a new conversation is one model call, kept outside the timer below
@@ -329,6 +326,7 @@ async def ask(
             document_ids=chat_request.document_ids,
             edition_id=chat_request.edition_id,
             course_id=chat_request.course_id,
+            weeks=chat_request.weeks,
             history=history,
             carried=carried,
             model=chat_request.model,
@@ -373,6 +371,7 @@ async def ask(
             document_ids=chat_request.document_ids,
             edition_id=chat_request.edition_id,
             course_id=chat_request.course_id,
+            weeks=chat_request.weeks,
         )
         # Before `generate`, so a refused question pays for one call, not two
         gated: bool = False

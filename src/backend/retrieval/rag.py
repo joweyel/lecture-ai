@@ -131,6 +131,46 @@ class SearchConfig:
     rerank: bool = False
 
 
+def config_for(
+    top_k: int | None,
+    candidates: int | None,
+    mode: str,
+    rerank: bool,
+) -> SearchConfig:
+    """Build a `SearchConfig` from what a request sent, filling in the rest.
+
+    `/search` and `/chat` both call this, so the same request values produce
+    the same search in either. Takes the values rather than the request
+    model, because `retrieval` does not import `schemas`.
+
+    Parameters
+    ----------
+    top_k : int | None
+        How many chunks to return. None uses the `SearchConfig` default.
+    candidates : int | None
+        How many rows to rank first. None uses twice `top_k`, at least 20.
+    mode : str
+        A `RetrievalMode` value.
+    rerank : bool
+        Whether a cross encoder rescores the candidates.
+
+    Returns
+    -------
+    SearchConfig
+        With `candidates` at least `top_k`, which `search` requires.
+    """
+    # SearchConfig has slots, so the default lives on an instance, not the class
+    resolved_top_k: int = top_k or SearchConfig().top_k
+    resolved_candidates: int = candidates or max(2 * resolved_top_k, 20)
+    return SearchConfig(
+        top_k=resolved_top_k,
+        # `search` rejects candidates below top_k, so clamp rather than raise
+        candidates=max(resolved_candidates, resolved_top_k),
+        mode=RetrievalMode(mode),
+        rerank=rerank,
+    )
+
+
 def _cosine_distance(query_vector: Embedding) -> ColumnElement[float]:
     """The ranking expression: 0.0 identical, 2.0 opposite."""
     return Chunks.embedding.cosine_distance(query_vector)
@@ -187,6 +227,7 @@ def _scoped_query(
     source_types: list[SourceType] | None = None,
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
+    weeks: list[int] | None = None,
 ) -> ChunkSelect:
     """The chunks this user may see, before any ranking.
 
@@ -208,6 +249,11 @@ def _scoped_query(
     course_id : UUID | None
         Restrict the search to the material assigned to any edition of one
         course. Material assigned to no edition is never in scope here.
+    weeks : list[int] | None
+        Restrict the search to the material assigned to these weeks. A week
+        number only means something within an edition, so on its own this
+        matches that week of every edition, of every course. `course_id` or
+        `edition_id` narrows it.
 
     Returns
     -------
@@ -253,6 +299,16 @@ def _scoped_query(
                     LectureEditions.id == LectureDocuments.edition_id,
                 )
                 .where(LectureEditions.course_id == course_id)
+            )
+        )
+    # A week number belongs to an edition, so without one this matches a
+    # document that sits in that week of any edition it was assigned to
+    if weeks:
+        stmt = stmt.where(
+            Chunks.document_id.in_(
+                select(LectureDocuments.document_id).where(
+                    LectureDocuments.week.in_(weeks)
+                )
             )
         )
     return stmt
@@ -316,6 +372,7 @@ async def keyword_search(
     source_types: list[SourceType] | None = None,
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
+    weeks: list[int] | None = None,
 ) -> list[RetrievedChunk]:
     """Chunks matching the question's terms, ranked by BM25.
 
@@ -347,6 +404,9 @@ async def keyword_search(
         None searches every edition.
     course_id : UUID | None
         Restrict the search to any edition of one course.
+    weeks : list[int] | None
+        Restrict the search to these weeks. Pass `edition_id` too unless the
+        same week of every edition should match.
 
     Returns
     -------
@@ -374,7 +434,7 @@ async def keyword_search(
     )
     relevance: ColumnElement[float] = func.paradedb.score(Chunks.id)
     stmt = (
-        _scoped_query(user_id, document_ids, source_types, edition_id, course_id)
+        _scoped_query(user_id, document_ids, source_types, edition_id, course_id, weeks)
         # labelled, otherwise the column has no key and `row.relevance` fails
         .add_columns(relevance.label("relevance"))
         .where(Chunks.id.op("@@@")(match))
@@ -411,6 +471,7 @@ async def dense_search(
     source_types: list[SourceType] | None = None,
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
+    weeks: list[int] | None = None,
 ) -> list[RetrievedChunk]:
     """Nearest chunks by cosine distance.
 
@@ -434,6 +495,9 @@ async def dense_search(
         None searches every edition.
     course_id : UUID | None
         Restrict the search to any edition of one course.
+    weeks : list[int] | None
+        Restrict the search to these weeks. Pass `edition_id` too unless the
+        same week of every edition should match.
 
     Returns
     -------
@@ -442,7 +506,7 @@ async def dense_search(
     """
     distance: ColumnElement[float] = _cosine_distance(query_vector)
     stmt = (
-        _scoped_query(user_id, document_ids, source_types, edition_id, course_id)
+        _scoped_query(user_id, document_ids, source_types, edition_id, course_id, weeks)
         # labelled, otherwise the column has no key and `row.distance` fails
         .add_columns(distance.label("distance"))
         .where(Chunks.embedding.is_not(None))
@@ -479,6 +543,7 @@ async def search(
     source_types: list[SourceType] | None = None,
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
+    weeks: list[int] | None = None,
 ) -> list[RetrievedChunk]:
     """Find the chunks most likely to answer a question.
 
@@ -501,6 +566,9 @@ async def search(
         None searches every edition.
     course_id : UUID | None
         Restrict the search to any edition of one course.
+    weeks : list[int] | None
+        Restrict the search to these weeks. Pass `edition_id` too unless the
+        same week of every edition should match.
 
     Returns
     -------
@@ -538,6 +606,7 @@ async def search(
                 source_types=source_types,
                 edition_id=edition_id,
                 course_id=course_id,
+                weeks=weeks,
             )
         case RetrievalMode.KEYWORD:
             results = await keyword_search(
@@ -549,6 +618,7 @@ async def search(
                 source_types=source_types,
                 edition_id=edition_id,
                 course_id=course_id,
+                weeks=weeks,
             )
         case _:
             # Hybrid Search embeds internally (no vector is built before the call)
@@ -561,6 +631,7 @@ async def search(
                 source_types=source_types,
                 edition_id=edition_id,
                 course_id=course_id,
+                weeks=weeks,
             )
     if cfg.rerank:
         # Local, so this module and `rerank` do not import each other
@@ -622,6 +693,7 @@ async def hybrid_search(
     source_types: list[SourceType] | None = None,
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
+    weeks: list[int] | None = None,
 ) -> list[RetrievedChunk]:
     """Dense and keyword search over the same scope, merged by RRF.
 
@@ -650,6 +722,9 @@ async def hybrid_search(
         None searches every edition.
     course_id : UUID | None
         Restrict the search to any edition of one course.
+    weeks : list[int] | None
+        Restrict the search to these weeks. Pass `edition_id` too unless the
+        same week of every edition should match.
 
     Returns
     -------
@@ -670,6 +745,7 @@ async def hybrid_search(
         source_types=source_types,
         edition_id=edition_id,
         course_id=course_id,
+        weeks=weeks,
     )
     fulltext_search_results: list[RetrievedChunk] = await keyword_search(
         session=session,
@@ -680,6 +756,7 @@ async def hybrid_search(
         source_types=source_types,
         edition_id=edition_id,
         course_id=course_id,
+        weeks=weeks,
     )
     # fusion returns bare IDs, so keep the chunk data reachable by ID
     chunk_by_id: dict[UUID, RetrievedChunk] = {

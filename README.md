@@ -20,7 +20,7 @@ Commands are run from the repository root.
 ```bash
 cp .env.example .env           # then fill in OPENAI_API_KEY
 ./start_docker.sh gpu          # or cpu, without an nvidia gpu
-db/seed/seed.sh                # dev user and sample rows
+db/seed/seed.sh                # the dev user, add --sample for sample rows
 ```
 
 | URL                                              | What it is                    |

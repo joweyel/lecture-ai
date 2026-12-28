@@ -15,7 +15,7 @@ from tqdm import tqdm
 
 from config import settings
 from db.session import SessionLocal
-from ingestion.chunking import Chunk, chunk_document_hybrid, get_toc
+from ingestion.chunking import Chunk, chunk_document_hybrid, chunk_markdown, get_toc
 from ingestion.extract import extract
 from ingestion.language import detect_language
 from models.chunk import Chunks
@@ -152,32 +152,42 @@ async def ingest(document_id: UUID) -> None:
             # Getting the file path in volume (required for chunking / embedding)
             document_path: Path = settings.DOCUMENTS_DIR / document.file_path
 
-            # Extract docling (dl) document to be used for chunking.
-            # to_thread: extraction is blocking and takes ~30 s on cpu, which
-            # would otherwise freeze the event loop and with it the whole api
-            dl_doc: DoclingDocument = await asyncio.to_thread(extract, document_path)
-            logger.info(
-                f"ingest: extracted {len(dl_doc.pages)} pages from {document_path.name}"
-            )
+            chunks: list[Chunk]
 
-            # Save parsed document (for debugging / future use)
-            dl_doc_path = document_path.parent / f"{document_id}.docling.json"
-            dl_doc.save_as_json(dl_doc_path)
-            logger.debug(f"ingest: parsed document saved to {dl_doc_path}")
+            if document_path.suffix.lower() == ".md":
+                # Markdown is parsed directly. Docling reads it, but records
+                # no positions, which would leave every chunk unlocatable
+                await set_status(session, document, IngestionStatus.CHUNKING)
+                chunks = await asyncio.to_thread(chunk_markdown, document_path)
+            else:
+                # to_thread: extraction is blocking and takes ~30 s on cpu,
+                # which would otherwise freeze the event loop and the api
+                dl_doc: DoclingDocument = await asyncio.to_thread(
+                    extract, document_path
+                )
+                logger.info(
+                    f"ingest: extracted {len(dl_doc.pages)} pages "
+                    f"from {document_path.name}"
+                )
 
-            # Set status to chunking
-            await set_status(session, document, IngestionStatus.CHUNKING)
+                # Save parsed document (for debugging / future use)
+                dl_doc_path = document_path.parent / f"{document_id}.docling.json"
+                dl_doc.save_as_json(dl_doc_path)
+                logger.debug(f"ingest: parsed document saved to {dl_doc_path}")
 
-            # Extracting toc if file is pdf
-            toc: list[tuple[int, str, int]] = (
-                get_toc(document_path) if document_path.suffix.lower() == ".pdf" else []
-            )
-            logger.info(f"ingest: {len(toc)} toc entries")
+                # Set status to chunking
+                await set_status(session, document, IngestionStatus.CHUNKING)
 
-            # Extract chunks from document (blocking, so off the event loop)
-            chunks: list[Chunk] = await asyncio.to_thread(
-                chunk_document_hybrid, dl_doc, toc=toc
-            )
+                # Extracting toc if file is pdf
+                toc: list[tuple[int, str, int]] = (
+                    get_toc(document_path)
+                    if document_path.suffix.lower() == ".pdf"
+                    else []
+                )
+                logger.info(f"ingest: {len(toc)} toc entries")
+
+                # Extract chunks from document (blocking, so off the event loop)
+                chunks = await asyncio.to_thread(chunk_document_hybrid, dl_doc, toc=toc)
             if not chunks:
                 logger.error(f"ingest: No chunks found for document {document_id}")
                 raise ValueError("No text extracted. Document may be scan or faulty.")

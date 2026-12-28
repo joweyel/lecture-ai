@@ -245,6 +245,7 @@ async def run_agent(
     edition_id: UUID | None = None,
     course_id: UUID | None = None,
     history: list[tuple[str, str]] | None = None,
+    carried: list[RetrievedChunk] | None = None,
     model: str | None = None,
     temperature: float | None = None,
 ) -> AgentRun:
@@ -265,6 +266,9 @@ async def run_agent(
         The scope the user chose.
     history : list[tuple[str, str]] | None
         Earlier question and answer pairs, oldest first.
+    carried : list[RetrievedChunk] | None
+        Chunks earlier turns cited, shown to the model as sources it already
+        holds. They occupy `[S1]` onward, so a new search labels after them.
     model : str | None
         Which chat model to use. None falls back to `CHAT_MODEL`.
     temperature : float | None
@@ -282,11 +286,24 @@ async def run_agent(
         document_ids=document_ids,
         edition_id=edition_id,
         course_id=course_id,
+        # Seeded, so the first search labels from `[S{len(carried) + 1}]` and
+        # a carried chunk found again keeps the number it already has
+        collected=list(carried or []),
     )
 
     messages: list[BaseMessage] = []
     for previous_question, previous_answer in history or []:
         messages += [HumanMessage(previous_question), AIMessage(previous_answer)]
+    if carried:
+        # Without this the model sees its own earlier answers citing `[S1]`,
+        # believes it still holds those sources, and answers from the prose
+        messages.append(
+            HumanMessage(
+                "Sources you already have from earlier in this conversation. "
+                "Cite them as they are numbered here, and search only for "
+                f"what they do not cover.\n\n{build_context(carried)}"
+            )
+        )
     # The note is part of the state, so it is in front of the model on every
     # call of the run and not only the first one
     messages.append(HumanMessage(question + language_note(question)))
@@ -325,5 +342,7 @@ async def run_agent(
         input_tokens=input_tokens or None,
         output_tokens=output_tokens or None,
         model=final.response_metadata.get("model_name", model or settings.CHAT_MODEL),
-        steps=messages_to_dict(produced[:-1]),
+        # From `len(messages)`: everything before it is the replayed history,
+        # already stored by the turn that produced it
+        steps=messages_to_dict(produced[len(messages) : -1]),
     )

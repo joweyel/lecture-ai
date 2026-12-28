@@ -39,7 +39,21 @@ PROGRESS = {
     "done": (100, "Finished"),
 }
 
+# `st.selectbox` casts every option to plain `str`, so no markup reaches it
+# and a coloured glyph is the only colour a dropdown entry can carry
+STATUS_MARK = {
+    "pending": "⚪",
+    "extracting": "🟠",
+    "chunking": "🟠",
+    "embedding": "🟠",
+    "done": "🟢",
+    "failed": "🔴",
+}
+
 UNASSIGNED = "__unassigned__"
+
+# What the sidebar filters show for a document that sits in no edition
+UNASSIGNED_LABEL = "unassigned"
 
 st.set_page_config(page_title="Lecture mentor", page_icon="🎓", layout="wide")
 
@@ -261,7 +275,7 @@ st.sidebar.divider()
 st.sidebar.header("Status")
 
 
-def document_label(document: dict, status: bool = True) -> str:
+def document_label(document: dict, status: bool = True, edition: bool = True) -> str:
     """Name a document so two of the same title stay apart.
 
     Parameters
@@ -269,23 +283,83 @@ def document_label(document: dict, status: bool = True) -> str:
     document : dict
         One entry of `/documents?include_edition=true`.
     status : bool, default True
-        Whether to append the ingestion status.
+        Whether to prefix the ingestion status as a coloured glyph.
+    edition : bool, default True
+        Whether to append the editions it belongs to.
 
     Returns
     -------
     str
-        The title, the editions it belongs to when it has any, and the status.
+        The status leads, because a long title pushes anything after it out
+        of the sidebar's width.
     """
     label: str = document["title"]
-    if document["edition_label"]:
+    if edition and document["edition_label"]:
         label = f"{label} ({document['edition_label']})"
-    return f"{label} [{document['status']}]" if status else label
+    return f"{STATUS_MARK.get(document['status'], '⚪')} {label}" if status else label
+
+
+def course_of(document: dict) -> str:
+    """Name the course a document belongs to.
+
+    Parameters
+    ----------
+    document : dict
+        One entry of `/documents?include_edition=true`.
+
+    Returns
+    -------
+    str
+        The course name, or `unassigned` when the document sits in no
+        edition. Read through `assignment`, not by splitting the edition
+        label, which a course name may itself contain a comma in.
+    """
+    link = assignment.get(document["id"])
+    if link is None:
+        return UNASSIGNED_LABEL
+    edition = next((e for e in editions if e["id"] == link["edition_id"]), None)
+    return (
+        course_names.get(edition["course_id"], UNASSIGNED_LABEL)
+        if edition
+        else UNASSIGNED_LABEL
+    )
 
 
 if not documents:
     st.sidebar.caption("No documents yet.")
 else:
-    labels = {d["id"]: document_label(d) for d in documents}
+    # Narrowed before the picker, which otherwise lists every document the
+    # user owns and has to be scrolled through. Course, then edition, then
+    # status, each one's options taken from what the one above left, so no
+    # combination can come back empty and leave nothing to select
+    # Each carries a `key`, so a delete that changes the options does not
+    # silently reset the filter to "All" and widen the list underneath you
+    course_pick = st.sidebar.selectbox(
+        "Course",
+        ["All", *sorted({course_of(d) for d in documents})],
+        key="filter_course",
+    )
+    shown = [d for d in documents if course_pick in ("All", course_of(d))]
+
+    edition_pick = st.sidebar.selectbox(
+        "Edition",
+        ["All", *sorted({d["edition_label"] or UNASSIGNED_LABEL for d in shown})],
+        key="filter_edition",
+    )
+    shown = [
+        d
+        for d in shown
+        if edition_pick in ("All", d["edition_label"] or UNASSIGNED_LABEL)
+    ]
+
+    status_pick = st.sidebar.selectbox(
+        "Status", ["All", *sorted({d["status"] for d in shown})], key="filter_status"
+    )
+    shown = [d for d in shown if status_pick in ("All", d["status"])]
+
+    # The edition is a filter now, so repeating it on every entry only costs
+    # the width that hid the status
+    labels = {d["id"]: document_label(d, edition=False) for d in shown}
     ids = list(labels)
 
     # The widget owns `watch_id` through its key, so the selection survives a
@@ -299,6 +373,8 @@ else:
         key="watch_id",
         format_func=lambda i: labels[i],
     )
+    # One line of legend, rather than the word on every entry
+    st.sidebar.caption("🟢 done　🟠 working　🔴 failed　⚪ queued")
     selected_id = st.session_state["watch_id"]
 
     if st.sidebar.button("Ingest", width="stretch"):
@@ -309,6 +385,9 @@ else:
             st.sidebar.warning(f"{response.status_code}: {detail_of(response)}")
 
     with st.sidebar.popover("Delete"):
+        # Named, not "the selected document": the picker can move under you
+        # when a delete changes what the filters above match
+        st.warning(f"Delete **{labels[selected_id]}**?")
         st.caption("Removes the row, its chunks and the uploaded file.")
         if st.button("Yes, delete", type="primary"):
             response = api("DELETE", f"/documents/{selected_id}")
@@ -537,6 +616,12 @@ with st.sidebar.expander("Retrieval", expanded=False):
         help="Let the model decide whether and how often to search, each "
         "search using the mode above",
     )
+    gate = st.checkbox(
+        "gate",
+        value=True,
+        help="Judge whether the sources support the question, and refuse "
+        "instead of answering when they do not",
+    )
     # One scope at a time, so the filters cannot intersect to nothing. The API
     # still accepts them together, which is what the agent will need later
     scope_mode = st.radio(
@@ -652,6 +737,32 @@ def as_streamlit_latex(answer: str) -> str:
     return "".join(parts)
 
 
+def cite_position(pages: list[int], locator: str) -> str:
+    """Write a source's position the way its unit reads.
+
+    Mirrors `cite_position` in the backend's `retrieval/rag.py`. The two
+    services share no code, so the wording is duplicated rather than imported.
+
+    Parameters
+    ----------
+    pages : list[int]
+        The pages a chunk covers, or the first and last line of a span.
+    locator : str
+        `page` or `line`, from the source. Anything else is read as `page`.
+
+    Returns
+    -------
+    str
+        `p. 12, 13`, `lines 120-156`, or `p. ?` when nothing was recorded.
+    """
+    if not pages:
+        return "p. ?"
+    if locator == "line":
+        first, last = pages[0], pages[-1]
+        return f"line {first}" if first == last else f"lines {first}-{last}"
+    return f"p. {', '.join(map(str, pages))}"
+
+
 def render_sources(sources: list[dict], key: str) -> None:
     """Show the sources the model was given, one at a time behind a picker.
 
@@ -672,8 +783,8 @@ def render_sources(sources: list[dict], key: str) -> None:
 
     labels: dict[int, str] = {}
     for position, hit in enumerate(sources, start=1):
-        pages = ", ".join(map(str, hit["pages"])) or "?"
-        labels[position] = f"[S{position}] {hit['document_title']}, p. {pages}"
+        where: str = cite_position(hit["pages"], hit.get("locator", "page"))
+        labels[position] = f"[S{position}] {hit['document_title']}, {where}"
 
     with st.expander(f"Sources ({len(sources)})"):
         picked: int = st.selectbox(
@@ -687,10 +798,14 @@ def render_sources(sources: list[dict], key: str) -> None:
         # A reopened conversation has no scores: they belonged to the search
         # that ran then and are not stored per chunk
         caption: list[str] = []
-        if hit.get("rerank_score") is not None:
-            caption.append(f"rerank {hit['rerank_score']:.3f}")
-        if hit.get("score") is not None:
-            caption.append(f"score {hit['score']:.3f}")
+        if hit.get("carried"):
+            # No search this turn ranked it, so its scores would read 0.000
+            caption.append("from earlier in this conversation")
+        else:
+            if hit.get("rerank_score") is not None:
+                caption.append(f"rerank {hit['rerank_score']:.3f}")
+            if hit.get("score") is not None:
+                caption.append(f"score {hit['score']:.3f}")
         caption.append(f"chunk {hit['chunk_index']}")
         st.caption(", ".join(caption))
         st.markdown(hit["content"])
@@ -730,6 +845,7 @@ if question:
                     "top_k": top_k,
                     "candidates": candidates,
                     "rerank": rerank,
+                    "gate": gate,
                     "document_ids": document_scope or None,
                     "edition_id": edition_scope,
                     "course_id": course_scope,

@@ -1,4 +1,5 @@
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -17,7 +18,7 @@ from config import settings
 from ingestion.language import detect_language
 from models.enums import Lang
 from retrieval.prompts import sufficiency_prompt, system_prompt
-from retrieval.rag import RetrievedChunk
+from retrieval.rag import RetrievedChunk, cite_position
 from schemas.chat import CitedAnswer, Sufficiency
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,40 @@ def refusal(question: str) -> str:
     return REFUSALS.get(detect_language(question) or Lang.EN, REFUSALS[Lang.EN])
 
 
+# `\f`, `\t` and the rest are JSON escapes, so a model that writes `\frac`
+# with one backslash loses it when the structured output is parsed, leaving a
+# form feed in front of `rac`. `\n` is absent on purpose: a real line break
+# cannot be told apart from a mangled `\nabla`
+MANGLED: dict[str, str] = {
+    "\x0c": "f",  # \frac, \forall
+    "\x08": "b",  # \big, \beta
+    "\x0b": "v",  # \vec
+    "\t": "t",  # \text, \times, \theta
+    "\r": "r",  # \rho, \rightarrow
+}
+
+
+def repair_escapes(text: str) -> str:
+    """Put back the backslashes a JSON parse turned into control characters.
+
+    Only a control character directly before a letter is repaired, so a tab
+    used for layout survives while `\\times` is restored.
+
+    Parameters
+    ----------
+    text : str
+        The answer as parsed.
+
+    Returns
+    -------
+    str
+        The same text with LaTeX commands intact.
+    """
+    for control, letter in MANGLED.items():
+        text = re.sub(f"{re.escape(control)}(?=[a-zA-Z])", f"\\\\{letter}", text)
+    return text
+
+
 @lru_cache
 def get_chat_model(
     model: str | None = None,
@@ -134,10 +169,8 @@ def build_context(chunks: Sequence[RetrievedChunk], start: int = 1) -> str:
     """
     blocks: list[str] = []
     for position, chunk in enumerate(chunks, start=start):
-        pages = ", ".join(str(page) for page in chunk.pages) or "?"
-        blocks.append(
-            f"[S{position}] {chunk.document_title}, p. {pages}\n{chunk.content}"
-        )
+        where: str = cite_position(chunk.pages, chunk.locator)
+        blocks.append(f"[S{position}] {chunk.document_title}, {where}\n{chunk.content}")
     return "\n\n".join(blocks)
 
 

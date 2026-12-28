@@ -1,11 +1,12 @@
 """
 https://github.com/docling-project/docling/blob/main/docs/examples/hybrid_chunking.ipynb
+https://markdown-it-py.readthedocs.io/en/latest/
 """
 
 import json
 import logging
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from logging import Logger
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,8 @@ from docling.chunking import DocChunk, HybridChunker
 from docling_core.transforms.chunker.tokenizer.openai import OpenAITokenizer
 from docling_core.types.doc.document import DoclingDocument
 from ftfy import fix_text
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 from tqdm import tqdm
 
 from config import settings
@@ -27,6 +30,38 @@ DOCLING_PLACEHOLDERS: tuple[str, ...] = (
     "<!-- formula-not-decoded -->",
     "<!-- image -->",
 )
+
+# A markdown image, whether it names a file or carries the whole picture as a
+# data URI. Nothing reads images, so only the alt text is kept
+MD_IMAGE: re.Pattern[str] = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+
+# nbconvert writes some images as raw HTML instead, which the pattern above
+# does not match. The tag sits on one line, so replacing it leaves the line
+# numbering intact
+HTML_IMAGE: re.Pattern[str] = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+
+
+@dataclass(frozen=True, slots=True)
+class MarkdownBlock:
+    """One top level markdown block, with where in the file it came from.
+
+    Attributes
+    ----------
+    text : str
+        The block as it appears in the source.
+    start_line, end_line : int
+        The lines it spans, 1-based and inclusive.
+    headings : list[str]
+        The headings above it, outermost first.
+    kind : str
+        The parser's name for it, such as `paragraph` or `fence`.
+    """
+
+    text: str
+    start_line: int
+    end_line: int
+    headings: list[str]
+    kind: str
 
 
 def get_toc(path: Path) -> list[tuple[int, str, int]]:
@@ -230,6 +265,190 @@ def chunk_document_hybrid(
         chunks.append(chunk_object)
         chunk_index += 1
 
+    return chunks
+
+
+def chunk_markdown(
+    path: Path,
+    max_tokens: int = 512,
+    embedding_model: str = settings.EMBEDDING_MODEL,
+) -> list[Chunk]:
+    """
+    Split a markdown file into embeddable chunks, located by line.
+
+    Docling is not used here. Its markdown backend records no provenance, so
+    every chunk would come back without a locator. Markdown states its own
+    structure, so a markdown parser reads it directly and reports the line
+    range of each block.
+
+    Parameters
+    ----------
+    path : Path
+        The markdown file.
+    max_tokens : int, default 512
+        Upper bound per chunk, counted with the embedding model's tokenizer.
+    embedding_model : str, default `settings.EMBEDDING_MODEL`
+        Picks the tokenizer, so that `token_count` matches what the embedder
+        will see.
+
+    Returns
+    -------
+    list[Chunk]
+        The chunks in document order, `index` counted from 0. `pages` holds
+        the first and last source line, 1-based and inclusive. It is a line
+        range, not a page list, which `locator_of` tells apart by reading
+        back the chunker name written into `metadata`.
+    """
+    encoder = tiktoken.encoding_for_model(embedding_model)
+
+    def count(text: str) -> int:
+        """Count tokens, reading special token strings as ordinary text.
+
+        Parameters
+        ----------
+        text : str
+            The text to measure.
+
+        Returns
+        -------
+        int
+            The token count. `<|endoftext|>` is counted, not raised on.
+        """
+        return len(encoder.encode(text, disallowed_special=()))
+
+    def split_line(line: str, limit: int) -> list[str]:
+        """Cut one line into pieces of at most `limit` tokens.
+
+        Parameters
+        ----------
+        line : str
+            The line to divide. Only called when it exceeds the budget alone.
+        limit : int
+            The most tokens a piece may hold.
+
+        Returns
+        -------
+        list[str]
+            The pieces in order, cut on token boundaries.
+        """
+        ids = encoder.encode(line, disallowed_special=())
+        return [encoder.decode(ids[i : i + limit]) for i in range(0, len(ids), limit)]
+
+    def prefix_cost(block: MarkdownBlock) -> int:
+        """Count the headings `emit` prepends to a chunk starting at a block.
+
+        Parameters
+        ----------
+        block : MarkdownBlock
+            The block that would be first in the chunk.
+
+        Returns
+        -------
+        int
+            The tokens its two innermost headings occupy, 0 when it has none.
+        """
+        return count("\n".join(block.headings[-2:]))
+
+    # Substituted in place, so a stripped data URI does not shift the lines
+    # after it. Notebooks pasted from Colab carry whole images inline
+    text: str = MD_IMAGE.sub(r"<!-- \1 -->", path.read_text(encoding="utf-8"))
+    # An HTML image carries no alt text in practice, so nothing is kept
+    text = HTML_IMAGE.sub("<!-- image -->", text)
+    lines: list[str] = text.splitlines(keepends=True)
+    tree = SyntaxTreeNode(MarkdownIt("commonmark").enable("table").parse(text))
+
+    blocks: list[MarkdownBlock] = []
+    headings: list[str] = []
+    for node in tree.children:
+        if node.map is None:
+            continue
+        start, end = node.map  # 0-based, end exclusive
+        body: str = "".join(lines[start:end])
+        if node.type == "heading":
+            # `tag` is h1 through h6, so its digit is the level. Deeper
+            # entries are dropped, the new heading closes them
+            del headings[int(node.tag[1:]) - 1 :]
+            headings.append(body.lstrip("#").strip())
+        blocks.append(MarkdownBlock(body, start + 1, end, list(headings), node.type))
+
+    # A block over the budget on its own, usually a long code cell, is cut
+    # into pieces that each name the lines they cover
+    sized: list[MarkdownBlock] = []
+    for block in blocks:
+        if count(block.text) <= max_tokens:
+            sized.append(block)
+            continue
+        # A line over the budget has no boundary to cut at, so it is divided
+        # by tokens and every piece keeps the line it came from
+        numbered: list[tuple[int, str]] = []
+        for offset, line in enumerate(block.text.splitlines(keepends=True)):
+            here: int = block.start_line + offset
+            parts = split_line(line, max_tokens) if count(line) > max_tokens else [line]
+            numbered += [(here, part) for part in parts]
+
+        piece: list[str] = []
+        first: int | None = None
+        previous: int = block.start_line
+        for line_no, text in numbered:
+            # Closed before the line that would cross, so a piece never holds
+            # more than the budget
+            if piece and count("".join(piece) + text) > max_tokens:
+                sized.append(
+                    replace(
+                        block,
+                        text="".join(piece),
+                        start_line=first or block.start_line,
+                        end_line=previous,
+                    )
+                )
+                piece, first = [], None
+            first = line_no if first is None else first
+            previous = line_no
+            piece.append(text)
+        if piece and first is not None:
+            sized.append(replace(block, text="".join(piece), start_line=first))
+
+    chunks: list[Chunk] = []
+    group: list[MarkdownBlock] = []
+
+    def emit() -> None:
+        """Turn the blocks collected so far into one chunk."""
+        if not group:
+            return
+        # The last two heading levels only, as the pdf path does: the upper
+        # ones are shared by many chunks and dilute the embedding
+        prefix: list[str] = group[0].headings[-2:]
+        body: str = normalize("\n".join([*prefix, "".join(b.text for b in group)]))
+        if not body:
+            return
+        chunks.append(
+            Chunk(
+                text=body,
+                index=len(chunks),
+                token_count=count(body),
+                pages=[group[0].start_line, group[-1].end_line],
+                metadata={
+                    "labels": sorted({b.kind for b in group}),
+                    "headings": group[0].headings,
+                    "has_formula": "$" in body,
+                    "chunker": {"name": "markdown", "max_tokens": max_tokens},
+                },
+            )
+        )
+
+    budget: int = 0
+    for block in sized:
+        size: int = count(block.text)
+        if group and budget + size > max_tokens:
+            emit()
+            group, budget = [], 0
+        # `emit` prepends this block's headings, which spend the same budget
+        budget = budget or prefix_cost(block)
+        group.append(block)
+        budget += size
+    emit()
+
+    logger.info(f"chunk_markdown: {len(chunks)} chunks from {len(blocks)} blocks")
     return chunks
 
 

@@ -18,9 +18,21 @@ from models.chunk import Chunks
 from models.conversation import Conversations
 from models.document import Documents
 from retrieval.agent import AgentRun, run_agent
-from retrieval.generate import GateRun, generate, is_sufficient, refusal
+from retrieval.generate import (
+    GateRun,
+    generate,
+    is_sufficient,
+    refusal,
+    repair_escapes,
+)
 from retrieval.prompts import variants
-from retrieval.rag import RetrievalMode, SearchConfig, search
+from retrieval.rag import (
+    RetrievalMode,
+    RetrievedChunk,
+    SearchConfig,
+    chunks_by_id,
+    search,
+)
 from retrieval.rewrite import clarify_question, generate_title, normalize_query
 from schemas.chat import (
     ChatRequest,
@@ -139,6 +151,61 @@ async def conversation_history(
     return history[::-1]
 
 
+@traceable
+async def conversation_sources(
+    session: AsyncSession,
+    conversation_id: UUID,
+    user_id: UUID,
+    turns: int | None = None,
+) -> list[RetrievedChunk]:
+    """Fetch the chunks the most recent answers cited.
+
+    A follow-up that says `[S1]` means a source from earlier in the
+    conversation. Handing those chunks to the next turn is what lets the
+    model cite them without searching for them again.
+
+    `citations` is read rather than `retrieved_chunk_ids`: a turn retrieves
+    around ten chunks and cites two or three, and only the cited ones are
+    worth the context.
+
+    Parameters
+    ----------
+    session: AsyncSession
+        The database session.
+    conversation_id: UUID
+        Which conversation to read.
+    user_id: UUID
+        Whose conversation it must be, as in `conversation_history`.
+    turns: int | None
+        How many recent turns contribute. None uses `HISTORY_TOOL_TURNS`.
+
+    Returns
+    -------
+    list[RetrievedChunk]
+        Marked `carried`, oldest citation first, each chunk once. Empty on
+        the first question of a conversation.
+    """
+    rows = await session.execute(
+        select(ChatAnswers.citations)
+        .where(
+            ChatAnswers.conversation_id == conversation_id,
+            ChatAnswers.user_id == user_id,
+        )
+        .order_by(ChatAnswers.created_at.desc())
+        .limit(settings.HISTORY_TOOL_TURNS if turns is None else turns)
+    )
+
+    # Oldest turn first, so a chunk cited twice keeps its earliest position
+    chunk_ids: list[UUID] = []
+    for (citations,) in reversed(rows.all()):
+        for citation in citations or []:
+            chunk_id = UUID(citation["chunk_id"])
+            if chunk_id not in chunk_ids:
+                chunk_ids.append(chunk_id)
+
+    return await chunks_by_id(session, user_id, chunk_ids)
+
+
 @router.post("", response_model=ChatResponse)
 @traceable
 async def ask(
@@ -247,6 +314,13 @@ async def ask(
         # The agent has its own prompt and picks its own search terms
         prompt_variant = "agent"
         normalized = False
+        # The one-shot path always searches, so only the agent can answer a
+        # follow-up without retrieving and needs the earlier sources back
+        carried: list[RetrievedChunk] = await conversation_sources(
+            session=session,
+            conversation_id=conversation_id,
+            user_id=user_id,
+        )
         run: AgentRun = await run_agent(
             session=session,
             user_id=user_id,
@@ -256,6 +330,7 @@ async def ask(
             edition_id=chat_request.edition_id,
             course_id=chat_request.course_id,
             history=history,
+            carried=carried,
             model=chat_request.model,
             temperature=temperature,
         )
@@ -343,6 +418,9 @@ async def ask(
             )
 
     latency_ms = int((perf_counter() - started) * 1000)
+    # Both branches, and before the row is built, so what is stored is what
+    # the model meant to write
+    answer = repair_escapes(answer)
     # `search` returns early for RetrievalMode.NONE, so no rerank ran there
     reranked: bool = cfg.rerank and cfg.mode is not RetrievalMode.NONE
 
@@ -356,6 +434,11 @@ async def ask(
         for number in sorted(set(cited))
         if 1 <= number <= len(chunks)
     ]
+    # Left in the answer text on purpose: stripping them would turn an
+    # ungrounded answer into a confident uncited one
+    dangling: list[int] = [n for n in sorted(set(cited)) if not 1 <= n <= len(chunks)]
+    if dangling:
+        logger.warning(f"ask: {dangling} cite nothing, {len(chunks)} sources given")
 
     row = ChatAnswers(
         user_id=user_id,

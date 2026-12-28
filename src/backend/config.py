@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     CHAT_MODEL: str = "gpt-4o-mini"
     CHAT_TEMPERATURE: float = 0.0
 
+    # How many earlier turns hand their cited chunks to the next question
+    HISTORY_TOOL_TURNS: int = 2
+
     # Rescores the candidates before `top_k`
     RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"  # base: half the size
     RERANK_DEVICE: str | None = None  # None picks cuda if available

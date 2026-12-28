@@ -116,10 +116,11 @@ class ChatRequest(BaseModel):
         False, description="Rescore the candidates with a cross encoder before top_k"
     )
     gate: bool = Field(
-        False,
+        True,
         description=(
             "Check whether the retrieved chunks support an answer, and refuse "
-            "instead of answering when they do not"
+            "instead of answering when they do not. The eval turns this off "
+            "for its ungated baseline"
         ),
     )
     document_ids: list[UUID] | None = Field(
@@ -172,16 +173,22 @@ class ConversationSource(BaseModel):
     chunk_id: UUID = Field(description="Which chunk this was")
     document_title: str = Field(description="The document it came from")
     chunk_index: int = Field(description="Its position in that document")
-    pages: list[int] = Field(description="The pages it covers")
+    pages: list[int] = Field(
+        description="The pages it covers, or its first and last line"
+    )
+    locator: Literal["page", "line"] = Field(
+        "page", description="What the numbers in `pages` count"
+    )
     content: str = Field(description="The chunk text, as the model saw it")
 
 
 class SearchSource(ConversationSource):
-    """One chunk a fresh search returned, with how it got there.
+    """One chunk behind an answer, with how it got there.
 
     The ranks say which half of a hybrid search found it: a chunk with only
     `text_rank` was missed by dense search entirely, which is the case BM25
-    exists for.
+    exists for. A `carried` chunk has neither rank, because no search this
+    turn produced it.
     """
 
     document_id: UUID = Field(description="The document it came from")
@@ -194,6 +201,9 @@ class SearchSource(ConversationSource):
     text_rank: int | None = Field(None, description="Its position in the BM25 results")
     rerank_score: float | None = Field(
         None, description="The cross encoder's score, null without rerank"
+    )
+    carried: bool = Field(
+        False, description="Cited by an earlier turn, not searched for again"
     )
 
 

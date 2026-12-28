@@ -12,6 +12,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from langsmith import traceable
@@ -30,6 +31,8 @@ from models.lectures import LectureDocuments, LectureEditions
 logger = logging.getLogger(__name__)
 
 type ChunkSelect = Select[UUID, UUID, str, int, str, dict]
+# what `ChunkSelect` returns when nothing ranked it
+type ChunkRow = Row[UUID, UUID, str, int, str, dict]
 # the same row with the ranking expression appended by a search
 type RankedChunkRow = Row[UUID, UUID, str, int, str, dict, float]
 
@@ -61,8 +64,9 @@ class RetrievedChunk:
     chunk_index : int
         Position in the document. Used to pull neighbouring chunks.
     pages : list[int]
-        From `chunks.meta_data["pages"]`. A list because a chunk can span
-        pages. Empty when the key is missing.
+        From `chunks.meta_data["pages"]`. What `locator` says it is: the
+        pages a chunk spans, or the first and last line of one. Empty when
+        the key is missing.
     content : str
         The chunk text, contextualized at ingestion.
     score : float
@@ -78,6 +82,13 @@ class RetrievedChunk:
     rerank_score : float | None
         Cross encoder score, None when no rerank ran. `score` keeps what the
         first stage gave, so the two together show what the rerank moved.
+    carried : bool
+        True when an earlier turn of the conversation cited this chunk and it
+        was handed to this one unsearched.
+    locator : Literal["page", "line"]
+        What the numbers in `pages` count. `page` for anything docling read,
+        `line` for markdown, which has no pages. Decided at ingestion and
+        read back from `chunks.meta_data["chunker"]["name"]`.
     """
 
     chunk_id: UUID
@@ -90,6 +101,8 @@ class RetrievedChunk:
     vector_rank: int | None = None
     text_rank: int | None = None
     rerank_score: float | None = None
+    carried: bool = False
+    locator: Literal["page", "line"] = "page"
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +134,51 @@ class SearchConfig:
 def _cosine_distance(query_vector: Embedding) -> ColumnElement[float]:
     """The ranking expression: 0.0 identical, 2.0 opposite."""
     return Chunks.embedding.cosine_distance(query_vector)
+
+
+def locator_of(meta_data: dict) -> Literal["page", "line"]:
+    """Read back which unit a chunk's `pages` numbers are counted in.
+
+    The chunker records its own name, so the unit follows from which one ran
+    rather than from a second column that could disagree with it.
+
+    Parameters
+    ----------
+    meta_data : dict
+        `chunks.meta_data`, as stored at ingestion.
+
+    Returns
+    -------
+    Literal["page", "line"]
+        `line` for markdown, `page` for everything docling read.
+    """
+    return "line" if meta_data.get("chunker", {}).get("name") == "markdown" else "page"
+
+
+def cite_position(pages: Sequence[int], locator: Literal["page", "line"]) -> str:
+    """Write a chunk's position the way its unit reads.
+
+    Pages are a list of the pages a chunk appears on. Lines are the first and
+    last of a span, so they read as a range rather than as two numbers.
+
+    Parameters
+    ----------
+    pages : Sequence[int]
+        `RetrievedChunk.pages`.
+    locator : Literal["page", "line"]
+        `RetrievedChunk.locator`.
+
+    Returns
+    -------
+    str
+        `p. 12, 13`, `lines 120-156`, or `p. ?` when nothing was recorded.
+    """
+    if not pages:
+        return "p. ?"
+    if locator == "line":
+        first, last = pages[0], pages[-1]
+        return f"line {first}" if first == last else f"lines {first}-{last}"
+    return f"p. {', '.join(str(page) for page in pages)}"
 
 
 def _scoped_query(
@@ -198,6 +256,55 @@ def _scoped_query(
             )
         )
     return stmt
+
+
+@traceable(run_type="retriever")
+async def chunks_by_id(
+    session: AsyncSession,
+    user_id: UUID,
+    chunk_ids: Sequence[UUID],
+) -> list[RetrievedChunk]:
+    """Fetch named chunks, scoped to the user, in the order given.
+
+    A lookup by primary key, not a search: the caller already knows which
+    chunks it wants. `score` is 0.0 because no query ranked these.
+
+    Parameters
+    ----------
+    session : AsyncSession
+        The request's database session.
+    user_id : UUID
+        Ownership, through the join to `documents`.
+    chunk_ids : Sequence[UUID]
+        Which chunks, in the order the result should keep.
+
+    Returns
+    -------
+    list[RetrievedChunk]
+        Marked `carried`. An id the user does not own is left out.
+    """
+    if not chunk_ids:
+        return []
+
+    stmt = _scoped_query(user_id).where(Chunks.id.in_(chunk_ids))
+    rows: Sequence[ChunkRow] = (await session.execute(stmt)).all()
+
+    found: dict[UUID, RetrievedChunk] = {
+        row.id: RetrievedChunk(
+            chunk_id=row.id,
+            document_id=row.document_id,
+            document_title=row.title,
+            chunk_index=row.chunk_index,
+            content=row.content,
+            pages=list(row.meta_data.get("pages", [])),
+            locator=locator_of(row.meta_data),
+            score=0.0,
+            carried=True,
+        )
+        for row in rows
+    }
+    # The `IN` comes back in whatever order Postgres chose, so reorder here
+    return [found[cid] for cid in chunk_ids if cid in found]
 
 
 async def keyword_search(
@@ -286,6 +393,7 @@ async def keyword_search(
                 chunk_index=chunk_row.chunk_index,
                 content=chunk_row.content,
                 pages=list(chunk_row.meta_data.get("pages", [])),
+                locator=locator_of(chunk_row.meta_data),
                 score=float(chunk_row.relevance),
                 text_rank=position,
             )
@@ -353,6 +461,7 @@ async def dense_search(
                 chunk_index=chunk_row.chunk_index,
                 content=chunk_row.content,
                 pages=list(chunk_row.meta_data.get("pages", [])),
+                locator=locator_of(chunk_row.meta_data),
                 score=1.0 - float(chunk_row.distance),
                 vector_rank=rank,
             )

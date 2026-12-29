@@ -8,8 +8,12 @@ point back at the slide or page.
 - Docker with compose
 - An `.env` in the repository root, copied from `.env.example` and filled in.
   Compose refuses to start without `POSTGRES_USER`, `POSTGRES_PASSWORD`,
-  `POSTGRES_DB`, `PGADMIN_EMAIL` and `PGADMIN_PASSWORD`, the backend needs
-  `DATABASE_URL`, and nothing answers a question without `OPENAI_API_KEY`.
+  `POSTGRES_DB`, `PGADMIN_EMAIL` and `PGADMIN_PASSWORD`, and the backend
+  needs `DATABASE_URL`.
+- The two API key files under `secrets/`, which are mounted into the backend
+  rather than passed as environment variables. **Compose fails to start the
+  backend if they are missing**, with `bind source path does not exist`. See
+  `secrets/README.md` for what goes in them and why.
 - An nvidia gpu, optional. Without one everything still runs; extraction and
   reranking are an order of magnitude slower.
 
@@ -18,34 +22,28 @@ point back at the slide or page.
 Commands are run from the repository root.
 
 ```bash
-cp .env.example .env           # then fill in OPENAI_API_KEY
+cp .env.example .env           # then fill in the postgres and pgadmin values
+
+# The API keys, one per file, no NAME= and no quotes. Write them with an
+# editor rather than the shell, so they stay out of your shell history
+chmod 700 secrets
+chmod 400 secrets/openai_api_key secrets/anthropic_api_key
+
 ./start_docker.sh gpu          # or cpu, without an nvidia gpu
 db/seed/seed.sh                # the dev user, add --sample for sample rows
 ```
 
-| URL                                              | What it is                    |
-| ------------------------------------------------ | ----------------------------- |
-| <http://localhost:8502>                          | the mentor: upload, ask, read |
-| <http://localhost:5000/docs>                     | the API, every endpoint       |
-| <http://localhost:8501>                          | a SQL console, for debugging  |
-| <http://localhost:5050>                          | pgAdmin                       |
+| URL                          | What it is                                      |
+| ---------------------------- | ----------------------------------------------- |
+| <http://localhost:8503>      | the mentor, React: upload, ask, read, cite      |
+| <http://localhost:8502>      | the mentor, Streamlit: the same, without citing |
+| <http://localhost:5000/docs> | the API, every endpoint                         |
+| <http://localhost:8501>      | a SQL console, for debugging                    |
+| <http://localhost:5050>      | pgAdmin                                         |
 
 `cpu` and `gpu` are not interchangeable mid-flight: the gpu variant is a
 second compose file layered on the first, so a stack started one way has to be
 brought down before it is started the other.
-
-### An existing database
-
-`db/init/` runs only when the volume is created. A database from before
-keyword search moved into Postgres has neither the extension nor the index,
-and `keyword` and `hybrid` searches fail there until both exist:
-
-```bash
-docker compose exec -T db psql -U postgres -d app -c "CREATE EXTENSION IF NOT EXISTS pg_search;"
-docker compose exec -T db psql -U postgres -d app -c 'CREATE INDEX IF NOT EXISTS "chunks_bm25_idx" ON "chunks" USING bm25 ("id", "content");'
-```
-
-A fresh volume needs neither.
 
 ## Add material
 
@@ -62,13 +60,19 @@ call, so it takes the same time either way.
 Type in the mentor's chat window. Every answer carries numbered sources, and
 each source names its document and page.
 
-| Mode      | What it does                                              |
-| --------- | --------------------------------------------------------- |
-| `none`    | no retrieval, the model answers from its own knowledge    |
-| `dense`   | vector search over the embedded chunks                    |
-| `keyword` | BM25 through `pg_search`                                  |
-| `hybrid`  | both, fused with reciprocal rank fusion                   |
-| `agentic` | the model decides whether and how often to search         |
+In the React frontend the citations are clickable. A `[S1]` in the answer, or
+the Open button on a source, shows the document it came from: a PDF at the
+cited page, a markdown file at the cited lines with the passage marked. PDFs
+are located to the page only, because the page number is recorded at
+ingestion while a position within the page is not.
+
+| Mode      | What it does                                           |
+| --------- | ------------------------------------------------------ |
+| `none`    | no retrieval, the model answers from its own knowledge |
+| `dense`   | vector search over the embedded chunks                 |
+| `keyword` | BM25 through `pg_search`                               |
+| `hybrid`  | both, fused with reciprocal rank fusion                |
+| `agentic` | the model decides whether and how often to search      |
 
 `rerank` applies to all but `none`: a cross encoder rescores the candidates
 before the top `k` are kept. It costs about three seconds on a gpu and thirty

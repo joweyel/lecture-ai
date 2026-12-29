@@ -225,3 +225,7 @@ offline/
 # Uploaded documents (bind mounted into the backend at /data/documents)
 /data/
 src/backend/documents/
+
+# Secret files mounted into the backend as docker secrets.
+secrets/*
+!secrets/README.md

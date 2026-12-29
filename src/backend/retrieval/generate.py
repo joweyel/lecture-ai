@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+from langchain_anthropic import ChatAnthropic
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
@@ -120,11 +122,15 @@ def repair_escapes(text: str) -> str:
 def get_chat_model(
     model: str | None = None,
     temperature: float | None = None,
-) -> ChatOpenAI:
+) -> BaseChatModel:
     """Build a chat model, cached per argument.
 
     Both arguments are part of the cache key, so a second temperature builds
     its own client instead of reusing the first one.
+
+    The provider follows the model name: anything starting `claude` is
+    Anthropic, everything else OpenAI. A Claude model ignores `temperature`,
+    which its API no longer accepts.
 
     Parameters
     ----------
@@ -135,13 +141,22 @@ def get_chat_model(
 
     Returns
     -------
-    ChatOpenAI
+    BaseChatModel
         The requested chat model.
     """
     name: str = model or settings.CHAT_MODEL
     # `is None`, not `or`: 0.0 is falsy and is the value we use most
     if temperature is None:
         temperature = settings.CHAT_TEMPERATURE
+    if name.startswith("claude"):
+        # Claude 5 rejects `temperature` outright, 0.0 included, so it is left
+        # off and the model samples at its own default. `model_name` and
+        # `api_key` are the aliases ChatAnthropic declares
+        logger.info(f"get_chat_model: building {name}, temperature not accepted")
+        return ChatAnthropic(
+            model_name=name,
+            api_key=settings.ANTHROPIC_API_KEY,
+        )
     logger.info(f"get_chat_model: building {name} at temperature {temperature}")
     return ChatOpenAI(
         model=name,

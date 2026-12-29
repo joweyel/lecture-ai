@@ -6,9 +6,6 @@ services:
     volumes:
       - ./src/frontend-st:/app
       - /app/.venv # excluding possible .venv mount from host
-    env_file:
-      - path: .env
-        required: true
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:?}
     depends_on:
@@ -35,6 +32,9 @@ services:
         required: true
     environment:
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    secrets:
+      - openai_api_key
+      - anthropic_api_key
     depends_on:
       db:
         condition: service_healthy
@@ -63,3 +63,9 @@ services:
 
 volumes:
   pgdata:
+
+secrets:
+  openai_api_key:
+    file: ./secrets/openai_api_key
+  anthropic_api_key:
+    file: ./secrets/anthropic_api_key

@@ -2,10 +2,18 @@ from pathlib import Path
 from uuid import UUID
 
 from pydantic import SecretStr
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Where compose mounts the secrets. Absent outside Docker, and passing a
+# missing directory warns, so it is only set when it is there
+SECRETS_DIR = Path("/run/secrets")
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        secrets_dir=str(SECRETS_DIR) if SECRETS_DIR.is_dir() else None
+    )
+
     # General settings
     PROJECT_NAME: str = "lecture-ai"
 
@@ -21,7 +29,8 @@ class Settings(BaseSettings):
     DOCUMENTS_DIR: Path = Path("/data/documents")
 
     # AI settings
-    OPENAI_API_KEY: str | None = None
+    OPENAI_API_KEY: SecretStr | None = None
+    ANTHROPIC_API_KEY: SecretStr | None = None
     EMBEDDING_PROVIDER: str = "openai"  # or "local" / "hf"
     EMBEDDING_MODEL: str = "text-embedding-3-large"  # local:"BAAI/bge-m3"
     EMBEDDING_DIMENSIONS: int = 1024

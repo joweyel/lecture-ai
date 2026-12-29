@@ -12,6 +12,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
@@ -31,7 +32,12 @@ from schemas.document import (
     DocumentStatus,
     DocumentUpdate,
 )
-from storage import remove_document_files, save_upload, target_path
+from storage import (
+    readable_document_path,
+    remove_document_files,
+    save_upload,
+    target_path,
+)
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -358,6 +364,59 @@ async def get_document(
             status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
         )
     return document
+
+
+@router.get("/{document_id}/file")
+async def get_document_file(
+    session: SessionDep,
+    user_id: CurrentUserId,
+    document_id: UUID,
+) -> FileResponse:
+    """Serve a document's own file, so a citation can open the slide it names.
+
+    The row is filtered by user, so one user cannot read another's material.
+    `readable_document_path` resolves the bare name kept in the row and
+    refuses anything outside the document store, which matters because
+    `POST /documents` takes `file_path` from the client.
+
+    Parameters
+    ----------
+    session: SessionDep
+        The database session.
+    user_id: CurrentUserId
+        The ID of the current user.
+    document_id: UUID
+        The ID of the document.
+
+    Returns
+    -------
+    FileResponse
+        The stored file, inline so a browser renders rather than downloads it.
+
+    Raises
+    ------
+    HTTPException
+        404 when no such document belongs to the user, or when the row
+        outlived its file on disk.
+    """
+    stmt = select(Documents).where(
+        Documents.user_id == user_id, Documents.id == document_id
+    )
+    document = await session.scalar(stmt)
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
+        )
+
+    # None when the row outlived its file, or names one outside the store
+    path = readable_document_path(document.file_path)
+    if path is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The file is missing on disk",
+        )
+
+    return FileResponse(path, filename=path.name, content_disposition_type="inline")
 
 
 @router.get("/{document_id}/status", response_model=DocumentStatus)

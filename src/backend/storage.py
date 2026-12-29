@@ -48,6 +48,31 @@ def document_path(file_path: str) -> Path:
     return settings.DOCUMENTS_DIR / file_path
 
 
+def readable_document_path(file_path: str) -> Path | None:
+    """The path of a stored document, if it is really inside the store.
+
+    `POST /documents` takes `file_path` from the client, so a crafted row can
+    name a file anywhere on disk. Anything resolving outside
+    `settings.DOCUMENTS_DIR`, and anything that is not a file, comes back as
+    None rather than as an error, so a caller cannot use the answer to learn
+    what exists elsewhere on the filesystem.
+
+    Parameters
+    ----------
+    file_path : str
+        The value of `documents.file_path`.
+
+    Returns
+    -------
+    Path | None
+        The absolute path to read, or None when there is nothing to serve.
+    """
+    path = document_path(file_path).resolve()
+    if not path.is_relative_to(settings.DOCUMENTS_DIR.resolve()) or not path.is_file():
+        return None
+    return path
+
+
 async def save_upload(file: UploadFile, target: Path) -> tuple[str, int]:
     """Stream an upload to `target`, hashing and counting it on the way through.
 

@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
@@ -66,6 +67,34 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
 
 app.add_exception_handler(IntegrityError, integrity_error_handler)
+
+# The JS frontend runs on its own origin, so the browser preflights every
+# request and rejects the answer without these headers. The Streamlit
+# frontends never needed this: they call the API from Python, not a browser.
+# 5173 is the dev server run directly on the host, 8503 the one in compose
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://localhost:8503"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    # Nothing is readable cross-origin unless it is named here.
+    # `Content-Disposition` carries the file name and `Content-Length` the
+    # size. The two range headers are for a client that asks for a file in
+    # pieces: the React viewer fetches each document whole, so it does not
+    # need them today, but a viewer that streams would fail without them
+    expose_headers=[
+        "Content-Length",
+        "Content-Range",
+        "Accept-Ranges",
+        "Content-Disposition",
+    ],
+    # Starlette defaults to 600 s. A preflight sent while this middleware was
+    # misconfigured then keeps failing for ten minutes, which reads as "some
+    # documents are broken". A minute still saves the repeat requests of one
+    # page load
+    max_age=60,
+)
 
 app.include_router(courses.router)
 app.include_router(documents.router)

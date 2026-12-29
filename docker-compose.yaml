@@ -33,6 +33,23 @@ services:
       backend:
         condition: service_healthy
 
+  frontend-js:
+    build: ./src/frontend-js
+    ports:
+      # Vite listens on 5173 inside the container
+      - "8503:5173"
+    volumes:
+      - ./src/frontend-js:/app
+      - /app/node_modules # keep the container's install, not the host's
+    environment:
+      # The browser resolves this, not the container, so it is the host's
+      # address rather than the compose service name. Point it elsewhere to
+      # run this frontend against a backend hosted somewhere else
+      - VITE_API_URL=${VITE_API_URL:-http://localhost:5000}
+    depends_on:
+      backend:
+        condition: service_healthy
+
   backend:
     build: ./src/backend
     ports:

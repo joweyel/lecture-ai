@@ -32,6 +32,7 @@ from retrieval.rag import (
     SearchConfig,
     chunks_by_id,
     config_for,
+    locator_of,
     search,
 )
 from retrieval.rewrite import clarify_question, generate_title, normalize_query
@@ -42,6 +43,7 @@ from schemas.chat import (
     ConversationInfo,
     ConversationSource,
     ConversationTurn,
+    ConversationUpdate,
 )
 
 logger = logging.getLogger(__name__)
@@ -579,6 +581,7 @@ async def read_conversation(
         chunk_rows = await session.execute(
             select(
                 Chunks.id,
+                Chunks.document_id,
                 Documents.title,
                 Chunks.chunk_index,
                 Chunks.content,
@@ -590,10 +593,14 @@ async def read_conversation(
         by_id = {
             row.id: ConversationSource(
                 chunk_id=row.id,
+                document_id=row.document_id,
                 document_title=row.title,
                 chunk_index=row.chunk_index,
                 content=row.content,
                 pages=list(row.meta_data.get("pages", [])),
+                # Without this every stored source claims to be paginated,
+                # and a markdown chunk opens in the PDF viewer
+                locator=locator_of(row.meta_data),
             )
             for row in chunk_rows
         }
@@ -614,6 +621,53 @@ async def read_conversation(
         )
         for answer in answers
     ]
+
+
+@router.patch(
+    "/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def rename_conversation(
+    session: SessionDep,
+    user_id: CurrentUserId,
+    conversation_id: UUID,
+    update: ConversationUpdate,
+) -> None:
+    """Give one conversation a new title.
+
+    Only the title can change. The answers in it, and the counts derived from
+    them, are a record of what happened and are not editable.
+
+    Parameters
+    ----------
+    session: SessionDep
+        The database session.
+    user_id: CurrentUserId
+        The ID of the current user.
+    conversation_id: UUID
+        Which conversation to rename.
+    update: ConversationUpdate
+        The new title, already stripped and checked for being non-blank.
+
+    Raises
+    ------
+    HTTPException
+        404 if it does not exist or belongs to somebody else. One status for
+        both, so the response does not say which.
+    """
+    conversation = await session.scalar(
+        select(Conversations).where(
+            Conversations.id == conversation_id,
+            Conversations.user_id == user_id,
+        )
+    )
+    if conversation is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No such conversation",
+        )
+
+    conversation.title = update.title
+    await session.commit()
 
 
 @router.delete(

@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from models.enums import SourceType
 
@@ -195,6 +195,46 @@ class ConversationInfo(BaseModel):
     questions: int = Field(ge=1, description="How many questions it holds")
 
 
+class ConversationUpdate(BaseModel):
+    """A new title for a conversation.
+
+    The title is generated from the first question, which is a summary of what
+    was asked rather than of what the conversation became. Renaming lets the
+    list say what it is actually about.
+    """
+
+    title: str = Field(
+        min_length=1,
+        max_length=200,
+        description="The new title. Leading and trailing spaces are stripped",
+    )
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str) -> str:
+        """Reject a title that is only whitespace, rather than storing it.
+
+        Parameters
+        ----------
+        value : str
+            The title as sent.
+
+        Returns
+        -------
+        str
+            The title without surrounding whitespace.
+
+        Raises
+        ------
+        ValueError
+            If nothing is left once the whitespace is removed.
+        """
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("The title cannot be blank")
+        return stripped
+
+
 class ConversationSource(BaseModel):
     """One chunk an answer was given, read back from its stored id.
 
@@ -207,7 +247,10 @@ class ConversationSource(BaseModel):
     )
 
     chunk_id: UUID = Field(description="Which chunk this was")
-    document_title: str = Field(description="The document it came from")
+    document_id: UUID = Field(
+        description="The document it came from, to open the file it cites"
+    )
+    document_title: str = Field(description="That document's title")
     chunk_index: int = Field(description="Its position in that document")
     pages: list[int] = Field(
         description="The pages it covers, or its first and last line"
@@ -227,7 +270,6 @@ class SearchSource(ConversationSource):
     turn produced it.
     """
 
-    document_id: UUID = Field(description="The document it came from")
     score: float = Field(
         description="The ranking score, per mode and not comparable across them"
     )

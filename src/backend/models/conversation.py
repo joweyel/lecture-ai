@@ -23,7 +23,8 @@ class Conversations(Base):
     user_id: Mapped[UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    # Written once by `generate_title` from the first question. Not editable yet.
+    # Set by `generate_title` from the first question, then editable through
+    # PATCH /chat/conversations/{id}
     title: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.vite/
+# Rewritten by every `tsc` run, so committing it means a conflict per merge
+*.tsbuildinfo

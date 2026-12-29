@@ -229,3 +229,7 @@ src/backend/documents/
 # Secret files mounted into the backend as docker secrets.
 secrets/*
 !secrets/README.md
+
+# `lib/` above is Python packaging. It also matches the frontend source
+# directory, which is not a build artifact
+!src/frontend-js/src/lib/

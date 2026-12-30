@@ -275,8 +275,12 @@ async def is_sufficient(
     )
     # `include_raw`, as in `generate`: without it the call returns only the
     # verdict, and the gate's own token counts are lost
+    # `json_schema`, not the default forced tool call: both providers have a
+    # structured output feature of their own, and a Claude model fills a
+    # schema wrongly under the tool call, writing a later field into an
+    # earlier field's string
     judge = get_chat_model(model, temperature).with_structured_output(
-        Sufficiency, include_raw=True
+        Sufficiency, include_raw=True, method="json_schema"
     )
     result: dict[str, Any] = await judge.ainvoke(messages)
     raw: AIMessage = result["raw"]
@@ -353,7 +357,9 @@ async def generate(
     )
     # `include_raw`: without it the call returns only the parsed object, and
     # the token counts and the model snapshot live on the raw message
+    # `json_schema`, as in `is_sufficient`: the same mechanism on both
+    # providers, so the model block compares models and not tool protocols
     structured = get_chat_model(model, temperature).with_structured_output(
-        CitedAnswer, include_raw=True
+        CitedAnswer, include_raw=True, method="json_schema"
     )
     return await structured.ainvoke(messages)

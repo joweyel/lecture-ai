@@ -3,6 +3,11 @@
 Ingests lecture material and answers questions about it with citations that
 point back at the slide or page.
 
+The retrieval pipeline was evaluated by ablation, sixteen variants against
+one baseline. The results are written up as a single page:
+[`page/report/index.html`](page/report/index.html), with a printable
+[PDF](page/report/comparison.pdf) beside it.
+
 ## What you need
 
 - Docker with compose
@@ -94,6 +99,7 @@ shows the retrieval is doing the work.
 | `db/init/`               | the schema, applied when the volume is created |
 | `db/seed/`               | dev user and sample rows                       |
 | `eval/`                  | the question set, the runner and the scoring   |
+| `page/report/`           | the ablation written up as one printable page  |
 
 ## Before committing
 

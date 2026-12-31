@@ -1,0 +1,11 @@
+# Ruff reads the nearest pyproject.toml, so this applies to `page/` only.
+# The backend keeps its own in `src/backend/`.
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "N", "I"]
+
+# The page is built from HTML, CSS and SVG held in f-strings. Those lines
+# cannot be wrapped at 88 characters without breaking the markup, the same
+# reason the Markdown convention exempts tables and links. `ruff format`
+# still holds the surrounding code to the limit.
+ignore = ["E501"]

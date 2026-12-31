@@ -185,6 +185,11 @@ def main() -> int:
                 "gate_output_tokens": 0,
                 "refused_without_generating": 0,
                 "usd": 0.0,
+                # Taken from the first row for this configuration, not averaged
+                # across them. The query groups by model as well as config, so
+                # a configuration that used two models would report only the
+                # first model's latency. No run so far has one: every
+                # configuration in the published run resolved to a single model
                 "latency_ms": row["latency_ms"],
             },
         )

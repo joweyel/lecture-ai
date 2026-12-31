@@ -11,8 +11,9 @@ Grades follow the 0 to 3 scale used by UMBRELA in TREC 2024 RAG.
 
 The judge is a model, which is cheaper than hand labelling and correlates
 well with human judgements, but it grades more leniently than a person. A
-sample must be checked by hand before the labels are trusted. See
-METHODOLOGY.md for the references.
+sample was checked by hand and came in below its own agreement threshold,
+with every disagreement in the lenient direction. See METHODOLOGY.md for the
+references and SPOTCHECK.md for the sheet.
 """
 
 import json
@@ -296,6 +297,9 @@ def main() -> None:
                 # The stricter grade wins, so record the reading behind it
                 reasons[chunk_id] = second_reason
             grades[chunk_id] = min(first, second)
+        # Misnamed and kept for compatibility with the files already written:
+        # this holds the ADJUDICATOR's grades, not the first pass's. Empty
+        # whenever no second pass ran, which is the case for the published key
         item["first_pass"] = {c: g for c, g in adjudicated.items()}
         relevant: list[str] = sorted(cid for cid, g in grades.items() if g >= 2)
         item["expected_chunk_ids"] = relevant

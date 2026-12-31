@@ -1,19 +1,38 @@
 {
   "_note": "USD per 1M tokens, standard tier, not batch and not cached input. Edit this file rather than costs.py when prices change. A model that a run used but this file does not list is reported with a cost of zero and named in the script's output, so a missing entry is visible rather than silent.",
-  "_as_of": "2026-12-30",
+  "_as_of": "2026-12-31",
   "_sources": {
-    "openai": "developers.openai.com/api/docs/pricing, checked 2026-12-30",
-    "anthropic": "the model table in the claude-api skill, cached 2026-12-10"
+    "openai": "developers.openai.com/api/docs/pricing, checked 2026-12-31",
+    "anthropic": "platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-31"
   },
   "_rate_usd_to_eur": 0.92,
   "_rate_note": "An exchange rate is a snapshot and moves daily. USD is the figure the providers bill in and is what costs.json reports first; the euro column is this rate applied, so state the rate and its date alongside any euro figure in the write-up.",
   "_deprecations": {
-    "gpt-4o": "flagged deprecated on its model page as of 2026-12-30. It served the ablation run correctly; a later rerun may need a replacement."
+    "gpt-4o": "flagged deprecated on its model page as of 2026-12-30. It served the ablation run correctly; a later rerun may need a replacement.",
+    "gpt-4o-mini": "deprecated, shutdown 2027-01-14, replacement gpt-6-luna. It is the baseline and eleven of the seventeen configurations, so the ablation is not reproducible after that date.",
+    "gpt-4.1-mini": "deprecated, shutdown 2027-01-14, replacement gpt-6-luna. It graded the answer key, so the labelling is not reproducible after that date either.",
+    "_haiku_long_context": "claude-haiku-5-5 is priced by prompt length. The rates here are the up-to-100k-token tier; above 100000 input tokens, cache reads and writes included, it is 0.50 input and 2.50 output. No run so far comes near that, the largest configuration averaging about 18k input tokens per answer, so every figure in costs.json uses the tier recorded here. Verified 2026-12-31.",
+    "_temperature": "gpt-6-luna and gpt-5.6-luna reject any temperature other than their default of 1.0, verified 2026-12-31: RAGAS sent 1.0 and all 578 answers scored, while an explicit 0.0 is a 400. The three temperature configurations therefore only exist on the GPT-4 family."
   },
   "models": {
     "gpt-4o-mini": {
       "input": 0.15,
       "output": 0.6,
+      "verified": true
+    },
+    "gpt-4.1-mini": {
+      "input": 0.4,
+      "output": 1.6,
+      "verified": true
+    },
+    "gpt-6-luna": {
+      "input": 0.1,
+      "output": 0.5,
+      "verified": true
+    },
+    "text-embedding-3-small": {
+      "input": 0.02,
+      "output": 0.0,
       "verified": true
     },
     "gpt-4o": {

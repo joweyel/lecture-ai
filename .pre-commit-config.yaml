@@ -12,7 +12,12 @@ repos:
       - id: check-merge-conflict
       - id: check-yaml
       - id: check-toml
+      # The default limit is 500 kB. The two answer keys are 642 and 638 kB and
+      # every run writes an `answers.jsonl` around 1 MB. They are the data the
+      # reported numbers are computed from, so they are committed. The limit
+      # stays in force everywhere else
       - id: check-added-large-files
+        exclude: ^eval/(answer-key(\.min)?\.json|runs/)
       - id: detect-private-key
       - id: end-of-file-fixer
       - id: trailing-whitespace

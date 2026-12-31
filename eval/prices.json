@@ -1,0 +1,35 @@
+{
+  "_note": "USD per 1M tokens, standard tier, not batch and not cached input. Edit this file rather than costs.py when prices change. A model that a run used but this file does not list is reported with a cost of zero and named in the script's output, so a missing entry is visible rather than silent.",
+  "_as_of": "2026-12-30",
+  "_sources": {
+    "openai": "developers.openai.com/api/docs/pricing, checked 2026-12-30",
+    "anthropic": "the model table in the claude-api skill, cached 2026-12-10"
+  },
+  "_rate_usd_to_eur": 0.92,
+  "_rate_note": "An exchange rate is a snapshot and moves daily. USD is the figure the providers bill in and is what costs.json reports first; the euro column is this rate applied, so state the rate and its date alongside any euro figure in the write-up.",
+  "_deprecations": {
+    "gpt-4o": "flagged deprecated on its model page as of 2026-12-30. It served the ablation run correctly; a later rerun may need a replacement."
+  },
+  "models": {
+    "gpt-4o-mini": {
+      "input": 0.15,
+      "output": 0.6,
+      "verified": true
+    },
+    "gpt-4o": {
+      "input": 2.5,
+      "output": 10.0,
+      "verified": true
+    },
+    "claude-haiku-5-5": {
+      "input": 0.1,
+      "output": 0.5,
+      "verified": true
+    },
+    "claude-sonnet-5-6": {
+      "input": 2.0,
+      "output": 10.0,
+      "verified": true
+    }
+  }
+}

@@ -75,9 +75,20 @@ uv run python report.py runs/myrun/answers.jsonl answer-key.json \
     runs/myrun/comparison.md
 ```
 
-`report.py` scores retrieval only: precision, recall, F1, MRR and two nDCG variants, plus a paired bootstrap against the baseline. It makes no model calls and queries no database. It picks up `runs/<run>/costs.json` if that file is there, which is the only reason to run `costs.py` first, and writes `comparison.md` and `comparison.json`.
+`report.py` scores retrieval only: precision, recall, recall@5, F1, MRR and two nDCG variants, plus a paired bootstrap against the baseline. It makes no model calls and queries no database. It picks up `runs/<run>/costs.json` if that file is there, which is the only reason to run `costs.py` first, and writes `comparison.md` and `comparison.json`.
 
-Answer quality is not measured yet. `eval/judge.py` is planned, to score faithfulness and relevancy with RAGAS in its own uv environment because RAGAS pins its own langchain tree, and it does not exist.
+Answer quality is scored separately by `eval/judge.py`, which runs RAGAS over the stored answers in its own uv environment, because RAGAS pins its own langchain tree.
+
+```bash
+# Faithfulness, answer relevancy, context relevance, response groundedness
+uv run python judge.py myrun --model gpt-6-luna
+```
+
+It reads `answers.jsonl`, joins the chunk text back from the database, and writes `judge-<model>.jsonl` and `judge-<model>.json` beside the run. Each judge writes its own files, so the same run can be scored by two graders and compared. It is resumable the same way the runner is.
+
+A configuration can come back with nulls. `rank_none` retrieves nothing, so faithfulness, context relevance and response groundedness have no context to score against and are written as `null` with their `_n` at 0. Only `answer_relevancy` is defined there, and it is 0.0, because without context there is nothing to answer from. Every other configuration scores all four.
+
+Read the judge's output with the caveat the comparison table carries: of its four metrics, only `answer_relevancy` reproduced across two independent graders.
 
 Everything here reads stored rows, so none of it has to run while the questions are still being answered.
 

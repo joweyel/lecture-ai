@@ -123,7 +123,10 @@ def score_row(row: dict[str, Any], labels: dict[str, int]) -> dict[str, float]:
         Precision, recall, F1 and reciprocal rank over the chunks graded 2
         or above, and two nDCG variants over the grades themselves:
         `ndcg` with exponential gain over the whole retrieved list, and
-        `ndcg10` with linear gain at a cutoff of 10.
+        `ndcg10` with linear gain at a cutoff of 10. `recall5` is recall over
+        the first five chunks only, so the gap to `recall` shows how much of
+        the evidence sits below rank five. What produces that ordering differs
+        by configuration: `rank_hybrid_norerank` has no reranker at all.
     """
     retrieved: list[str] = row["chunks"]
     expected: set[str] = set(row["expected_chunk_ids"])
@@ -131,6 +134,7 @@ def score_row(row: dict[str, Any], labels: dict[str, int]) -> dict[str, float]:
         return {
             "precision": 0.0,
             "recall": 0.0,
+            "recall5": 0.0,
             "f1": 0.0,
             "rr": 0.0,
             "ndcg": 0.0,
@@ -148,7 +152,7 @@ def score_row(row: dict[str, Any], labels: dict[str, int]) -> dict[str, float]:
     set_scores: dict[str, float] = evaluate(
         Qrels({"q": {c: 1 for c in expected}}),
         run,
-        ["precision", "recall", "f1", "mrr"],
+        ["precision", "recall", "recall@5", "f1", "mrr"],
     )
     # nDCG reads the grades themselves, so a run that puts a 3 above a 2 scores
     # better than one that does not. `ndcg_burges` is the exponential gain
@@ -171,6 +175,7 @@ def score_row(row: dict[str, Any], labels: dict[str, int]) -> dict[str, float]:
     return {
         "precision": float(set_scores["precision"]),
         "recall": float(set_scores["recall"]),
+        "recall5": float(set_scores["recall@5"]),
         "f1": float(set_scores["f1"]),
         "rr": float(set_scores["mrr"]),
         "ndcg": ndcg,
@@ -329,6 +334,7 @@ def main() -> None:
                 str(len(items)),
                 averaged(items, "precision"),
                 averaged(items, "recall"),
+                averaged(items, "recall5"),
                 averaged(items, "f1"),
                 averaged(items, "rr"),
                 averaged(items, "ndcg"),
@@ -356,6 +362,7 @@ def main() -> None:
         "n",
         "precision",
         "recall",
+        "recall@5",
         "F1",
         "MRR",
         "nDCG",
@@ -535,7 +542,15 @@ def main() -> None:
                 "n": len(scores[config]),
                 **{
                     field: mean([s[field] for s in scores[config].values()])
-                    for field in ("precision", "recall", "f1", "rr", "ndcg", "ndcg10")
+                    for field in (
+                        "precision",
+                        "recall",
+                        "recall5",
+                        "f1",
+                        "rr",
+                        "ndcg",
+                        "ndcg10",
+                    )
                 },
                 "latency_s": mean(latency[config]),
                 "total_tokens": costs.get(config, {}).get("total_tokens", 0),

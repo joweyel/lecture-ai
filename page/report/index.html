@@ -267,7 +267,10 @@ one that isolates the reranker on its own.</p>
 distance. Finds a paraphrase, misses an exact string.</dd>
 
 <dt>keyword</dt>
-<dd>BM25 full-text search inside Postgres. Finds an exact term, misses a
+<dd>BM25 full-text search inside Postgres. <span class="mono">BM25</span> scores a match on
+how often the query's terms occur, weighted so that rare terms count for more and long
+passages are not favoured just for being long. Postgres does not rank this way on its own;
+the <span class="mono">pg_search</span> extension provides it. Finds an exact term, misses a
 paraphrase.</dd>
 
 <dt>hybrid</dt>
@@ -282,6 +285,10 @@ what the measurements look like when retrieval contributes nothing.</dd>
 <dt>agentic</dt>
 <dd>The model runs the search itself, in a loop, choosing what to look for and
 when it has enough, instead of one search fixed before the answer is written.</dd>
+
+<dt>top_k</dt>
+<dd>How many chunks retrieval returns before generation, 10 in the
+baseline.</dd>
 
 <dt>reranker</dt>
 <dd>A second stage: a cross encoder re-reads the question together with each
@@ -361,12 +368,6 @@ question. <b>Context relevance</b> asks whether the retrieved context was releva
 question. <b>Response groundedness</b> asks whether the answer is grounded in that context.
 These are the only measures on this page that read the answer text.</dd>
 
-<dt>BM25, top_k</dt>
-<dd><span class="mono">BM25</span> is the standard ranking function for keyword search. It
-scores a match on how often the query's terms occur, weighted so that rare terms count for
-more and long passages are not favoured just for being long. Postgres does not rank this
-way on its own; the <span class="mono">pg_search</span> extension provides it. <span class="mono">top_k</span> is how many chunks retrieval returns
-before generation, 10 in the baseline.</dd>
 </dl>
 
 <table>

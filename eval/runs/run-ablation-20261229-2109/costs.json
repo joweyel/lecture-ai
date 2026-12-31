@@ -1,0 +1,281 @@
+{
+  "run": "run-ablation-20261229-2109",
+  "prices_as_of": "2026-12-30",
+  "rate_usd_to_eur": 0.92,
+  "unverified_prices": [],
+  "unpriced_models": [],
+  "configs": {
+    "agentic_hybrid": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 921329,
+      "output_tokens": 10939,
+      "gate_input_tokens": 255670,
+      "gate_output_tokens": 2338,
+      "refused_without_generating": 0,
+      "usd": 0.18451605000000001,
+      "latency_ms": 9728,
+      "eur": 0.16975476600000003,
+      "usd_per_answer": 0.0036903210000000003,
+      "total_tokens": 1190276
+    },
+    "agentic_keyword": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 900298,
+      "output_tokens": 10833,
+      "gate_input_tokens": 252595,
+      "gate_output_tokens": 2292,
+      "refused_without_generating": 0,
+      "usd": 0.18080894999999997,
+      "latency_ms": 8825,
+      "eur": 0.16634423399999998,
+      "usd_per_answer": 0.0036161789999999993,
+      "total_tokens": 1166018
+    },
+    "baseline": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 120289,
+      "output_tokens": 7368,
+      "gate_input_tokens": 178429,
+      "gate_output_tokens": 2321,
+      "refused_without_generating": 16,
+      "usd": 0.05062109999999999,
+      "latency_ms": 6952,
+      "eur": 0.04657141199999999,
+      "usd_per_answer": 0.0010124219999999998,
+      "total_tokens": 308407
+    },
+    "model_4o": {
+      "models": [
+        "gpt-4o"
+      ],
+      "answers": 50,
+      "input_tokens": 113937,
+      "output_tokens": 4239,
+      "gate_input_tokens": 178142,
+      "gate_output_tokens": 1818,
+      "refused_without_generating": 18,
+      "usd": 0.7907675000000001,
+      "latency_ms": 4900,
+      "eur": 0.7275061,
+      "usd_per_answer": 0.015815350000000002,
+      "total_tokens": 298136
+    },
+    "model_haiku": {
+      "models": [
+        "claude-haiku-5-5"
+      ],
+      "answers": 50,
+      "input_tokens": 191624,
+      "output_tokens": 28768,
+      "gate_input_tokens": 282618,
+      "gate_output_tokens": 5757,
+      "refused_without_generating": 16,
+      "usd": 0.06468670000000001,
+      "latency_ms": 5403,
+      "eur": 0.059511764000000016,
+      "usd_per_answer": 0.0012937340000000004,
+      "total_tokens": 508767
+    },
+    "model_sonnet": {
+      "models": [
+        "claude-sonnet-5-6"
+      ],
+      "answers": 50,
+      "input_tokens": 196927,
+      "output_tokens": 25120,
+      "gate_input_tokens": 286770,
+      "gate_output_tokens": 8209,
+      "refused_without_generating": 15,
+      "usd": 1.300684,
+      "latency_ms": 6610,
+      "eur": 1.19662928,
+      "usd_per_answer": 0.026013679999999997,
+      "total_tokens": 517026
+    },
+    "no_normalize": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 120545,
+      "output_tokens": 7567,
+      "gate_input_tokens": 181525,
+      "gate_output_tokens": 2268,
+      "refused_without_generating": 15,
+      "usd": 0.05121149999999999,
+      "latency_ms": 5922,
+      "eur": 0.047114579999999996,
+      "usd_per_answer": 0.0010242299999999999,
+      "total_tokens": 311905
+    },
+    "prompt_cot": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 123533,
+      "output_tokens": 10261,
+      "gate_input_tokens": 177822,
+      "gate_output_tokens": 2320,
+      "refused_without_generating": 16,
+      "usd": 0.05275185,
+      "latency_ms": 2698,
+      "eur": 0.048531702,
+      "usd_per_answer": 0.001055037,
+      "total_tokens": 313936
+    },
+    "prompt_few_shot": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 126284,
+      "output_tokens": 5965,
+      "gate_input_tokens": 178190,
+      "gate_output_tokens": 2300,
+      "refused_without_generating": 16,
+      "usd": 0.0506301,
+      "latency_ms": 2819,
+      "eur": 0.046579692,
+      "usd_per_answer": 0.001012602,
+      "total_tokens": 312739
+    },
+    "prompt_strict": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 122058,
+      "output_tokens": 5492,
+      "gate_input_tokens": 178498,
+      "gate_output_tokens": 2265,
+      "refused_without_generating": 15,
+      "usd": 0.0497376,
+      "latency_ms": 5521,
+      "eur": 0.045758592,
+      "usd_per_answer": 0.000994752,
+      "total_tokens": 308313
+    },
+    "rank_dense": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 110160,
+      "output_tokens": 7203,
+      "gate_input_tokens": 152188,
+      "gate_output_tokens": 2174,
+      "refused_without_generating": 16,
+      "usd": 0.044978399999999995,
+      "latency_ms": 2570,
+      "eur": 0.041380127999999995,
+      "usd_per_answer": 0.0008995679999999999,
+      "total_tokens": 271725
+    },
+    "rank_hybrid_norerank": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 109966,
+      "output_tokens": 7182,
+      "gate_input_tokens": 156315,
+      "gate_output_tokens": 2236,
+      "refused_without_generating": 16,
+      "usd": 0.04559294999999999,
+      "latency_ms": 2194,
+      "eur": 0.041945513999999996,
+      "usd_per_answer": 0.0009118589999999999,
+      "total_tokens": 275699
+    },
+    "rank_keyword": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 103486,
+      "output_tokens": 5980,
+      "gate_input_tokens": 160874,
+      "gate_output_tokens": 2061,
+      "refused_without_generating": 20,
+      "usd": 0.0444786,
+      "latency_ms": 2012,
+      "eur": 0.040920312,
+      "usd_per_answer": 0.000889572,
+      "total_tokens": 272401
+    },
+    "rank_none": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "gate_input_tokens": 0,
+      "gate_output_tokens": 0,
+      "refused_without_generating": 50,
+      "usd": 0.0,
+      "latency_ms": 905,
+      "eur": 0.0,
+      "usd_per_answer": 0.0,
+      "total_tokens": 0
+    },
+    "temp_03": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 111562,
+      "output_tokens": 7086,
+      "gate_input_tokens": 178817,
+      "gate_output_tokens": 2268,
+      "refused_without_generating": 18,
+      "usd": 0.04916925,
+      "latency_ms": 3125,
+      "eur": 0.04523571,
+      "usd_per_answer": 0.000983385,
+      "total_tokens": 299733
+    },
+    "temp_06": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 119509,
+      "output_tokens": 7382,
+      "gate_input_tokens": 180949,
+      "gate_output_tokens": 2298,
+      "refused_without_generating": 16,
+      "usd": 0.0508767,
+      "latency_ms": 2654,
+      "eur": 0.046806564,
+      "usd_per_answer": 0.0010175339999999998,
+      "total_tokens": 310138
+    },
+    "temp_09": {
+      "models": [
+        "gpt-4o-mini"
+      ],
+      "answers": 50,
+      "input_tokens": 120114,
+      "output_tokens": 7323,
+      "gate_input_tokens": 177818,
+      "gate_output_tokens": 2431,
+      "refused_without_generating": 16,
+      "usd": 0.050542199999999995,
+      "latency_ms": 2706,
+      "eur": 0.046498824,
+      "usd_per_answer": 0.001010844,
+      "total_tokens": 307686
+    }
+  }
+}

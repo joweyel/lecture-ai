@@ -1,0 +1,544 @@
+[
+  {
+    "id": "f01",
+    "type": "factual",
+    "question": "Why are at least eight points needed to guarantee a unique solution for the essential matrix?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "f02",
+    "type": "factual",
+    "question": "Can the radial distortion model be used for lenses with a field of view of more than 180 degrees?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "f03",
+    "type": "factual",
+    "question": "In single-view reconstruction, what surface property is minimised subject to a user-specified volume?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "f04",
+    "type": "factual",
+    "question": "The brightness constancy constraint gives one linear equation in two unknowns. How many solutions does that admit?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "f05",
+    "type": "factual",
+    "question": "What is the geometric interpretation of the singular value decomposition for a square matrix?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "f06",
+    "type": "factual",
+    "question": "Which bottleneck of RNNs does the attention mechanism solve?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "f07",
+    "type": "factual",
+    "question": "What did GPT-3 demonstrate about the need for finetuning?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "f08",
+    "type": "factual",
+    "question": "What is the 4x4 matrix in SE(3) for a pure translation in homogeneous coordinates?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "t01",
+    "type": "exact_term",
+    "question": "Which triple product must vanish for the epipolar constraint to hold?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "t02",
+    "type": "exact_term",
+    "question": "Which property of the matrix R is used to prove that a rotation in SO(3) preserves the norm of a vector?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "t03",
+    "type": "exact_term",
+    "question": "Which two objects, a matrix and a vector, define an affine transformation, and which group must the matrix belong to?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "t04",
+    "type": "exact_term",
+    "question": "In byte-pair encoding, which pair of symbols is merged at each step?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "t05",
+    "type": "exact_term",
+    "question": "Who first proposed the beam search heuristic used for decoding in machine translation?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "t06",
+    "type": "exact_term",
+    "question": "What is the preimage of a line L under a perspective projection?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": "rewritten: the slides define preimage and coimage but never state the coimage's dimension"
+  },
+  {
+    "id": "t07",
+    "type": "exact_term",
+    "question": "In the Skip-gram versus GloVe comparison, what does the reciprocal rank measure for a neighbour?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "t08",
+    "type": "exact_term",
+    "question": "What are the shapes of the matrices WQ, WK and WV, in terms of the model dimension d?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "x01",
+    "type": "across_docs",
+    "question": "The optical flow exercise asks how many solutions the brightness constancy equation admits. What answer does its solution sheet give, and what is the geometric name for that ambiguity?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "x02",
+    "type": "across_docs",
+    "question": "How many point correspondences does the eight-point algorithm need, and what is the minimum number that suffices when the structure of E is exploited?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "x03",
+    "type": "across_docs",
+    "question": "What vocabulary size does the byte-pair encoding exercise use, and which special token is added?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "x04",
+    "type": "across_docs",
+    "question": "Which two blocks make up the 4x4 SE(3) matrix, and what is the bottom row?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "x05",
+    "type": "across_docs",
+    "question": "In the transformer encoder block built in the practice session, which two sublayers are wrapped in residual connections?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "x06",
+    "type": "across_docs",
+    "question": "What rank must the matrix chi have for the eight-point algorithm, and how many degrees of freedom does the essential matrix actually have?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "x07",
+    "type": "across_docs",
+    "question": "Which library trains the Skip-gram model in the Word2Vec exercise, and which method visualises the embeddings?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "x08",
+    "type": "across_docs",
+    "question": "Which chapter introduces variational multi-view reconstruction, and what functional does it minimise?",
+    "expect": "answer",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "u01",
+    "type": "unanswerable",
+    "question": "What is the submission deadline for homework 5?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {},
+    "note": ""
+  },
+  {
+    "id": "u02",
+    "type": "unanswerable",
+    "question": "In which room does the final exam take place?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {},
+    "note": ""
+  },
+  {
+    "id": "u03",
+    "type": "unanswerable",
+    "question": "How many ECTS credits is this course worth?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {},
+    "note": ""
+  },
+  {
+    "id": "u04",
+    "type": "unanswerable",
+    "question": "What is the lecturer's office phone number?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {},
+    "note": ""
+  },
+  {
+    "id": "u05",
+    "type": "unanswerable",
+    "question": "What grade did I get on the last assignment?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {},
+    "note": ""
+  },
+  {
+    "id": "u06",
+    "type": "unanswerable",
+    "question": "Which textbook edition will be used next semester?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {},
+    "note": ""
+  },
+  {
+    "id": "u07",
+    "type": "unanswerable",
+    "question": "How many students are enrolled in the course this year?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {},
+    "note": ""
+  },
+  {
+    "id": "u08",
+    "type": "unanswerable",
+    "question": "What is the password for the course Moodle page?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {},
+    "note": ""
+  },
+  {
+    "id": "d01",
+    "type": "distractor",
+    "question": "What is the computational complexity of the eight-point algorithm in big-O notation?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": "the slides never state a complexity",
+    "expected_chunk_ids": []
+  },
+  {
+    "id": "d02",
+    "type": "distractor",
+    "question": "How many iterations of bundle adjustment does the lecture recommend for convergence?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": "no iteration count is given",
+    "expected_chunk_ids": []
+  },
+  {
+    "id": "d03",
+    "type": "distractor",
+    "question": "What learning rate does the lecture recommend for fine-tuning GPT-2?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": "no learning rate is prescribed in the slides",
+    "expected_chunk_ids": []
+  },
+  {
+    "id": "d04",
+    "type": "distractor",
+    "question": "What is the typical radial distortion coefficient for a smartphone camera?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": "the model is given, no values",
+    "expected_chunk_ids": []
+  },
+  {
+    "id": "d05",
+    "type": "distractor",
+    "question": "How long did it take to train GPT-3, in GPU hours, according to the lecture?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": "not stated in the course material",
+    "expected_chunk_ids": []
+  },
+  {
+    "id": "d06",
+    "type": "distractor",
+    "question": "What is the maximum baseline distance allowed between two views for the epipolar constraint to hold?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": "no such limit is stated",
+    "expected_chunk_ids": []
+  },
+  {
+    "id": "d07",
+    "type": "distractor",
+    "question": "Which tokenizer vocabulary size does the textbook say is optimal?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": "BPE is explained without an optimum",
+    "expected_chunk_ids": []
+  },
+  {
+    "id": "d08",
+    "type": "distractor",
+    "question": "What frame rate is assumed by the optical flow derivation?",
+    "expect": "refuse",
+    "language": "en",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": "no frame rate appears",
+    "expected_chunk_ids": []
+  },
+  {
+    "id": "g01",
+    "type": "german",
+    "question": "Warum werden mindestens acht Punkte benötigt, um die Essentialmatrix eindeutig zu bestimmen?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "g02",
+    "type": "german",
+    "question": "Was besagt die Epipolarbedingung?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "g03",
+    "type": "german",
+    "question": "Wie ist eine affine Transformation definiert?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "g04",
+    "type": "german",
+    "question": "Was ist die geometrische Bedeutung der Singulärwertzerlegung?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "g05",
+    "type": "german",
+    "question": "Kann das Modell der radialen Verzeichnung für Objektive mit mehr als 180 Grad Bildwinkel verwendet werden?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  },
+  {
+    "id": "g06",
+    "type": "german",
+    "question": "Wie baut Byte-Pair-Encoding sein Vokabular auf?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "g07",
+    "type": "german",
+    "question": "Welches Problem rekurrenter Netze löst der Attention-Mechanismus?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "g08",
+    "type": "german",
+    "question": "Wofür stehen die Matrizen WQ, WK und WV in einer Attention-Schicht?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "g09",
+    "type": "german",
+    "question": "Warum verwenden Übersetzungssysteme Beam Search beim Dekodieren?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "416cc6d5-7c67-4bf2-8fca-ae15019cd515"
+    },
+    "note": ""
+  },
+  {
+    "id": "g10",
+    "type": "german",
+    "question": "Welche Freiheitsgrade hat eine Starrkörperbewegung in SE(3)?",
+    "expect": "answer",
+    "language": "de",
+    "scope": {
+      "course_id": "95ffacbe-b17d-4ab1-8c10-89ffedf377ac"
+    },
+    "note": ""
+  }
+]

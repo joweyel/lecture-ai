@@ -1,0 +1,266 @@
+{
+  "started": "2026-12-29T21:09:03+00:00",
+  "git_commit": "9c1c30a-dirty",
+  "config": {
+    "batch": "ablation",
+    "questions": "eval/answer-key.json",
+    "backend_url": "http://localhost:5000",
+    "limit": null,
+    "baseline": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "configs": {
+      "prompt_strict": {
+        "prompt_variant": "strict"
+      },
+      "prompt_few_shot": {
+        "prompt_variant": "few_shot"
+      },
+      "prompt_cot": {
+        "prompt_variant": "chain_of_thought"
+      },
+      "temp_03": {
+        "temperature": 0.3
+      },
+      "temp_06": {
+        "temperature": 0.6
+      },
+      "temp_09": {
+        "temperature": 0.9
+      },
+      "model_4o": {
+        "model": "gpt-4o"
+      },
+      "model_haiku": {
+        "model": "claude-haiku-5-5"
+      },
+      "model_sonnet": {
+        "model": "claude-sonnet-5-6"
+      },
+      "no_normalize": {
+        "normalize_query": false
+      },
+      "rank_none": {
+        "retrieval_mode": "none",
+        "rerank": false
+      },
+      "rank_dense": {
+        "retrieval_mode": "dense",
+        "rerank": false
+      },
+      "rank_keyword": {
+        "retrieval_mode": "keyword",
+        "rerank": false
+      },
+      "rank_hybrid_norerank": {
+        "retrieval_mode": "hybrid",
+        "rerank": false
+      },
+      "agentic_hybrid": {
+        "agentic": true,
+        "retrieval_mode": "hybrid"
+      },
+      "agentic_keyword": {
+        "agentic": true,
+        "retrieval_mode": "keyword"
+      }
+    }
+  },
+  "resolved_configs": {
+    "baseline": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "prompt_strict": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "strict",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "prompt_few_shot": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "few_shot",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "prompt_cot": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "chain_of_thought",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "temp_03": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.3,
+      "model": "gpt-4o-mini"
+    },
+    "temp_06": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.6,
+      "model": "gpt-4o-mini"
+    },
+    "temp_09": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.9,
+      "model": "gpt-4o-mini"
+    },
+    "model_4o": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o"
+    },
+    "model_haiku": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "claude-haiku-5-5"
+    },
+    "model_sonnet": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "claude-sonnet-5-6"
+    },
+    "no_normalize": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": false,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "rank_none": {
+      "retrieval_mode": "none",
+      "rerank": false,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "rank_dense": {
+      "retrieval_mode": "dense",
+      "rerank": false,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "rank_keyword": {
+      "retrieval_mode": "keyword",
+      "rerank": false,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "rank_hybrid_norerank": {
+      "retrieval_mode": "hybrid",
+      "rerank": false,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": false,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "agentic_hybrid": {
+      "retrieval_mode": "hybrid",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": true,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    },
+    "agentic_keyword": {
+      "retrieval_mode": "keyword",
+      "rerank": true,
+      "normalize_query": true,
+      "top_k": 10,
+      "agentic": true,
+      "gate": true,
+      "prompt_variant": "permissive",
+      "temperature": 0.0,
+      "model": "gpt-4o-mini"
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "batch": "ablation",
+  "questions": "eval/answer-key.json",
+  "backend_url": "http://localhost:5000",
+  "limit": null,
+  "baseline": {
+    "retrieval_mode": "hybrid",
+    "rerank": true,
+    "normalize_query": true,
+    "top_k": 10,
+    "agentic": false,
+    "gate": true,
+    "prompt_variant": "permissive",
+    "temperature": 0.0,
+    "model": "gpt-4o-mini"
+  },
+  "configs": {
+    "prompt_strict": {
+      "prompt_variant": "strict"
+    },
+    "prompt_few_shot": {
+      "prompt_variant": "few_shot"
+    },
+    "prompt_cot": {
+      "prompt_variant": "chain_of_thought"
+    },
+    "temp_03": {
+      "temperature": 0.3
+    },
+    "temp_06": {
+      "temperature": 0.6
+    },
+    "temp_09": {
+      "temperature": 0.9
+    },
+    "model_4o": {
+      "model": "gpt-4o"
+    },
+    "model_haiku": {
+      "model": "claude-haiku-5-5"
+    },
+    "model_sonnet": {
+      "model": "claude-sonnet-5-6"
+    },
+    "no_normalize": {
+      "normalize_query": false
+    },
+    "rank_none": {
+      "retrieval_mode": "none",
+      "rerank": false
+    },
+    "rank_dense": {
+      "retrieval_mode": "dense",
+      "rerank": false
+    },
+    "rank_keyword": {
+      "retrieval_mode": "keyword",
+      "rerank": false
+    },
+    "rank_hybrid_norerank": {
+      "retrieval_mode": "hybrid",
+      "rerank": false
+    },
+    "agentic_hybrid": {
+      "agentic": true,
+      "retrieval_mode": "hybrid"
+    },
+    "agentic_keyword": {
+      "agentic": true,
+      "retrieval_mode": "keyword"
+    }
+  }
+}

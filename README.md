@@ -90,9 +90,10 @@ shows the retrieval is doing the work.
 | `src/backend/ingestion/` | extraction, chunking, embedding                |
 | `src/backend/retrieval/` | search, reranking, generation, the agent       |
 | `src/frontend-st/`       | Streamlit, the mentor and the SQL console      |
+| `src/frontend-js/`       | the React client with the citation viewer      |
 | `db/init/`               | the schema, applied when the volume is created |
 | `db/seed/`               | dev user and sample rows                       |
-| `docs/`                  | the API contract and the comparison table      |
+| `eval/`                  | the question set, the runner and the scoring   |
 
 ## Before committing
 

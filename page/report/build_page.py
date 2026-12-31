@@ -362,7 +362,7 @@ for k in sorted(cfgs):
     if f not in _fams:
         _fams.append(f)
 slicer = "\n".join(
-    f'<button class="chip" data-family="{html.escape(f)}">{html.escape(f)}</button>'
+    f'<button class="chip" data-family="{html.escape(f)}">{html.escape(f.capitalize())}</button>'
     for f in _fams
 )
 config_json = json.dumps(
@@ -559,6 +559,11 @@ body.filtering .mark:not(.on) text {{ opacity: 0.25; }}
 .chip:hover {{ border-color: var(--accent); color: var(--accent); }}
 .chip.on {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
 #clear {{ margin-left: auto; }}
+/* The PDF is reached from the page rather than from the README, so the page
+   is the single link worth sending */
+a.chip {{ text-decoration: none; display: inline-block; }}
+a.chip.dl {{ border-color: var(--accent); color: var(--accent); }}
+a.chip.dl:hover {{ background: var(--accent); color: #fff; }}
 
 .gloss {{
   display: grid; grid-template-columns: 34mm 1fr; gap: 1.2mm 4mm;
@@ -611,9 +616,10 @@ against the same {cj["questions_scored"]} answerable questions and the same rele
 judgments.</p>
 
 <div class="toolbar">
-  <span class="lbl">filter</span>
+  <span class="lbl">Filter</span>
   {slicer}
-  <button class="chip" id="clear">clear</button>
+  <button class="chip" id="clear">Clear</button>
+  <a class="chip dl" href="comparison.pdf" download>Download PDF</a>
 </div>
 
 <div id="panel"><p class="empty">Click any bar, dot or point to select that configuration.

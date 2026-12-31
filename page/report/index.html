@@ -152,6 +152,11 @@ body.filtering .mark:not(.on) text { opacity: 0.25; }
 .chip:hover { border-color: var(--accent); color: var(--accent); }
 .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 #clear { margin-left: auto; }
+/* The PDF is reached from the page rather than from the README, so the page
+   is the single link worth sending */
+a.chip { text-decoration: none; display: inline-block; }
+a.chip.dl { border-color: var(--accent); color: var(--accent); }
+a.chip.dl:hover { background: var(--accent); color: #fff; }
 
 .gloss {
   display: grid; grid-template-columns: 34mm 1fr; gap: 1.2mm 4mm;
@@ -204,13 +209,14 @@ against the same 34 answerable questions and the same relevance
 judgments.</p>
 
 <div class="toolbar">
-  <span class="lbl">filter</span>
-  <button class="chip" data-family="retrieval">retrieval</button>
-<button class="chip" data-family="baseline">baseline</button>
-<button class="chip" data-family="model">model</button>
-<button class="chip" data-family="prompt">prompt</button>
-<button class="chip" data-family="temperature">temperature</button>
-  <button class="chip" id="clear">clear</button>
+  <span class="lbl">Filter</span>
+  <button class="chip" data-family="retrieval">Retrieval</button>
+<button class="chip" data-family="baseline">Baseline</button>
+<button class="chip" data-family="model">Model</button>
+<button class="chip" data-family="prompt">Prompt</button>
+<button class="chip" data-family="temperature">Temperature</button>
+  <button class="chip" id="clear">Clear</button>
+  <a class="chip dl" href="comparison.pdf" download>Download PDF</a>
 </div>
 
 <div id="panel"><p class="empty">Click any bar, dot or point to select that configuration.

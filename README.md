@@ -5,8 +5,8 @@ point back at the slide or page.
 
 The retrieval pipeline was evaluated by ablation, sixteen variants against
 one baseline. The results are written up as a single page:
-[`page/report/index.html`](page/report/index.html), with a printable
-[PDF](page/report/comparison.pdf) beside it.
+[Comparison of retrieval and generation configurations](https://joweyel.github.io/lecture-ai/page/report/index.html).
+A printable PDF can be downloaded from that page.
 
 ## What you need
 
